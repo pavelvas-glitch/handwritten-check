@@ -853,6 +853,9 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
             result.pop('student'); result.pop('group')
         _check(work)
         work.update(status='готов черновик', error='', confirmed=False, **result)
+        if meta.get('roster') and not work.load().get('student_locked'):
+            work.update(student_raw=result.get('student') or work.load().get('student', ''))
+            apply_roster(work, meta['roster'])
     except Cancelled:
         work.update(status='отменена', error='')
     except Exception as exc:  # noqa: BLE001
@@ -1124,3 +1127,103 @@ def file_to_text(name: str, data: bytes, model: str = OCR_MODEL) -> str:
     img.save(buf, 'JPEG', quality=90)
     part = {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}}
     return chat(model, [{'type': 'text', 'text': 'Перепиши текст и формулы с изображения (LaTeX внутри $...$). Верни только текст.'}, part])
+
+
+# ---------- список группы и сопоставление ФИО ----------
+
+def parse_roster(text: str = '', data: bytes | None = None, filename: str = '') -> list[dict]:
+    """Список студентов: строки «ФИО[;|\\t|,]группа» или файл Excel/CSV (первый столбец — ФИО, второй — группа)."""
+    rows: list[tuple[str, str]] = []
+    if data is not None:
+        import pandas as pd
+        df = (pd.read_excel(io.BytesIO(data), header=None) if filename.lower().endswith(('.xlsx', '.xls'))
+              else pd.read_csv(io.BytesIO(data), header=None, sep=None, engine='python'))
+        for _, r in df.iterrows():
+            vals = [str(v).strip() for v in r.tolist() if str(v).strip() not in ('', 'nan')]
+            if vals:
+                rows.append((vals[0], vals[1] if len(vals) > 1 else ''))
+    for line in text.splitlines():
+        parts = [x.strip() for x in re.split(r'[;\t]|,(?=\s*[A-ZА-ЯЁ]{2,})', line) if x.strip()]
+        if parts:
+            rows.append((parts[0], parts[1] if len(parts) > 1 else ''))
+    out, seen = [], set()
+    for name, group in rows:
+        name = re.sub(r'^\d+[.)]?\s*', '', re.sub(r'\s+', ' ', name)).strip()
+        if len(_name_tokens(name)) == 0 or name.lower() in ('фио', 'ф.и.о.', 'студент', 'name') or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        out.append({'name': name, 'group': group})
+    return out
+
+
+def _name_tokens(name: str) -> list[str]:
+    name = name.lower().replace('ё', 'е')
+    name = re.sub(r'(?i)ф\.?\s*и\.?\s*о\.?', ' ', name)
+    return re.findall(r'[a-zа-я]+', name)
+
+
+def name_score(raw: str, ref: str) -> float:
+    """Похожесть распознанного ФИО на ФИО из списка (0…1): фамилия весит больше, инициалы засчитываются."""
+    import difflib
+    a, b = _name_tokens(raw), _name_tokens(ref)
+    if not a or not b:
+        return 0.0
+    sim = lambda x, y: difflib.SequenceMatcher(None, x, y).ratio()
+    surname = max(sim(a[0], b[0]), max((sim(t, b[0]) for t in a), default=0) * .9)  # фамилия могла уехать не первой
+    rest = []
+    for t in b[1:]:
+        cands = [x for x in a if x != a[0]] or a[1:]
+        if not cands:
+            continue
+        best = max((1.0 if len(x) == 1 and x[0] == t[0] else sim(x, t)) for x in cands)
+        rest.append(best)
+    return .7 * surname + .3 * (sum(rest) / len(rest) if rest else surname)
+
+
+def match_student(raw: str, roster: list[dict]) -> dict:
+    """Лучшее совпадение из списка группы. status: exact / sure / unsure / none."""
+    if not raw or not roster:
+        return {'status': 'none', 'name': '', 'group': '', 'score': 0.0}
+    scored = sorted(((name_score(raw, r['name']), r) for r in roster), key=lambda x: -x[0])
+    best, ref = scored[0]
+    second = scored[1][0] if len(scored) > 1 else 0.0
+    if best >= .97:
+        status = 'exact'
+    elif best >= .72 and best - second >= .06:
+        status = 'sure'
+    elif best >= .55:
+        status = 'unsure'
+    else:
+        status = 'none'
+    return {'status': status, 'name': ref['name'], 'group': ref.get('group', ''), 'score': round(best, 3)}
+
+
+def apply_roster(work: Work, roster: list[dict]) -> dict:
+    """Подставляет ФИО из списка группы по распознанному. Правки преподавателя не трогает."""
+    d = work.load()
+    if d.get('student_locked') or not roster:
+        return d
+    raw = d.get('student_raw') or d.get('student') or (d.get('header') or {}).get('name', '')
+    m = match_student(raw, roster)
+    upd = {'student_raw': raw, 'roster_match': m}
+    if m['status'] in ('exact', 'sure'):
+        upd['student'] = m['name']
+        if m['group']:
+            upd['group'] = m['group']
+    return work.update(**upd)
+
+
+def match_all(project: Project) -> dict:
+    roster = project.load().get('roster') or []
+    stats = {'exact': 0, 'sure': 0, 'unsure': 0, 'none': 0}
+    for w in project.works():
+        d = apply_roster(w, roster)
+        stats[(d.get('roster_match') or {}).get('status', 'none')] += 1
+    return stats
+
+
+def absent_students(project: Project) -> list[dict]:
+    """Студенты из списка, к которым не привязана ни одна работа."""
+    roster = project.load().get('roster') or []
+    taken = {(w.load().get('student') or '').strip().lower() for w in project.works()}
+    return [r for r in roster if r['name'].strip().lower() not in taken]

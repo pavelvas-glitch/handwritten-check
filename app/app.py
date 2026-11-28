@@ -511,6 +511,39 @@ if section == 'Задание':
 
 # ---------- Работы ----------
 elif section == 'Работы':
+    roster = meta.get('roster') or []
+    with st.expander(f'Список группы ({len(roster)})' if roster else 'Список группы — загрузите, чтобы ФИО сопоставлялись'):
+        st.markdown('<div class="muted">По строке на студента: «Фамилия Имя Отчество», группа — через «;» или табуляцию. '
+                    'Можно вставить столбец из Excel или загрузить файл (первый столбец — ФИО, второй — группа). '
+                    'Распознанные ФИО сопоставляются со списком, а кто не сдал работу — попадёт в «Итоги» с нулём.</div>',
+                    unsafe_allow_html=True)
+        g1, g2 = st.columns([1.4, 1], gap='large')
+        roster_txt = g1.text_area('Список', '\n'.join(f"{r['name']}; {r['group']}" if r.get('group') else r['name'] for r in roster),
+                                  height=200, key='roster_txt', label_visibility='collapsed',
+                                  placeholder='Басак Андрей Олегович; БТАДБ262\nВескин Артемий; БТАДБ262\n…')
+        roster_file = g2.file_uploader('Файл', type=['xlsx', 'xls', 'csv', 'txt'], key='roster_file',
+                                       label_visibility='collapsed')
+        with g2.container(horizontal=True, gap='small'):
+            if st.button('Сохранить и сопоставить', type='primary', width='content'):
+                new = core.parse_roster(roster_txt, roster_file.getvalue() if roster_file else None,
+                                        roster_file.name if roster_file else '')
+                project.save({**project.load(), 'roster': new})
+                stats = core.match_all(project)
+                st.session_state.pop('roster_txt', None)
+                st.toast(f"В списке {len(new)}. Сопоставлено: {stats['exact'] + stats['sure']}, "
+                         f"проверить: {stats['unsure']}, не найдено: {stats['none']}")
+                st.rerun()
+            if roster and st.button('Сопоставить заново', width='content', help='Без запросов к модели'):
+                stats = core.match_all(project)
+                st.toast(f"Сопоставлено: {stats['exact'] + stats['sure']}, проверить: {stats['unsure']}, не найдено: {stats['none']}")
+                st.rerun()
+        if roster:
+            absent = core.absent_students(project)
+            if absent:
+                g2.markdown(f'<div class="muted" style="margin-top:.5rem">Нет работы: '
+                            f'{escape(", ".join(r["name"] for r in absent[:12]))}{" …" if len(absent) > 12 else ""}</div>',
+                            unsafe_allow_html=True)
+
     with st.expander('Добавить работы', expanded=not works_all):
         a, b = st.columns(2, gap='large')
         with a:
@@ -661,8 +694,11 @@ elif section == 'Работы':
                 with st.container(key=f'row_{w.path.name}'):
                     n_pages = len(w.pages)
                     ready_ = d['status'] == 'готов черновик'
+                    mstat = (d.get('roster_match') or {}).get('status')
+                    mnote = {'unsure': f"проверьте ФИО: прочитано «{d.get('student_raw', '')}»",
+                             'none': f"нет в списке: «{d.get('student_raw', '')}»"}.get(mstat, '') if roster and not d.get('student_locked') else ''
                     sub = ' · '.join(x for x in [d.get('group') or 'группа не распознана',
-                                                 f'{n_pages} стр.' if n_pages > 1 else ''] if x)
+                                                 f'{n_pages} стр.' if n_pages > 1 else '', mnote] if x)
                     err = f'<div class="w-sub w-err">{escape(d["error"][:140])}</div>' if d.get('error') else ''
                     var = (f'<span class="w-var">вар. {escape(str(d["variant"]))}</span>' if d.get('variant')
                            else '<span class="w-var none">—</span>')
@@ -758,7 +794,18 @@ elif section == 'Проверка':
 
     with st.container(key='review_head'):
         h1, h2, h3, h4 = st.columns([2.6, 1.5, 1.1, 1.7], vertical_alignment='center')
-        name = h1.text_input('ФИО', d.get('student', ''), key=f'name{wid}', placeholder='Не распознано')
+        roster = meta.get('roster') or []
+        if roster:
+            names = [r['name'] for r in roster]
+            cur = d.get('student', '')
+            opts = ([cur] if cur and cur not in names else []) + names
+            m = d.get('roster_match') or {}
+            label = 'ФИО' + {'exact': ' · из списка', 'sure': ' · из списка', 'unsure': ' · проверьте',
+                             'none': ' · нет в списке'}.get(m.get('status'), '')
+            name = h1.selectbox(label, opts, index=opts.index(cur) if cur in opts else 0, key=f'name{wid}',
+                                help=f"Прочитано на листе: «{d.get('student_raw', '')}»" if d.get('student_raw') else None)
+        else:
+            name = h1.text_input('ФИО', d.get('student', ''), key=f'name{wid}', placeholder='Не распознано')
         group = h2.text_input('Группа', d.get('group', ''), key=f'group{wid}', placeholder='Не распознана')
         h3.markdown(f'<div class="score-big">{fmt(got)}<small> / {fmt(mx)}</small></div>'
                     f'<div style="text-align:right;margin-top:.5rem">{pill(d)}</div>', unsafe_allow_html=True)
@@ -903,8 +950,12 @@ elif section == 'Проверка':
     transcript = st.session_state[tkey]
 
     def save(**extra):
-        locked = name != d.get('student', '') or group != d.get('group', '') or d.get('student_locked', False)
-        work.update(transcript=transcript, scores=new_scores, student=name, group=group,
+        nonlocal_group = group
+        for r in meta.get('roster') or []:  # выбрали студента из списка — группа тоже из списка
+            if r['name'] == name and r.get('group'):
+                nonlocal_group = r['group']
+        locked = name != d.get('student', '') or nonlocal_group != d.get('group', '') or d.get('student_locked', False)
+        work.update(transcript=transcript, scores=new_scores, student=name, group=nonlocal_group,
                     feedback=st.session_state.get(f'fb{wid}', d.get('feedback', '')), student_locked=locked, **extra)
 
     if confirm_btn:
@@ -997,11 +1048,12 @@ else:
                             .properties(height=36 * len(gstat) + 30), width='stretch')
 
     st.markdown('#### Таблица')
-    df = export.results_frame(datas)
+    absent = core.absent_students(project)
+    df = export.results_frame(datas, absent)
     st.dataframe(df.drop(columns=['Отзыв студенту']), width='stretch', hide_index=True)
 
     e1, e2, e3, _ = st.columns([1.3, 1.6, 1.4, 2], vertical_alignment='center')
-    e1.download_button('Скачать Excel', export.to_excel(datas, meta['name']), f"{meta['name']}.xlsx",
+    e1.download_button('Скачать Excel', export.to_excel(datas, meta['name'], absent), f"{meta['name']}.xlsx",
                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', width='stretch')
     with_photo = e3.checkbox('С фото работ', value=True, key='pdf_photo')
     if e2.button('Собрать PDF всех работ', width='stretch'):

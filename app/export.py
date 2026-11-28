@@ -22,7 +22,7 @@ ACCENT = (201, 100, 66)
 
 # ---------- Excel ----------
 
-def results_frame(datas: list[dict]) -> pd.DataFrame:
+def results_frame(datas: list[dict], absent: list[dict] | None = None) -> pd.DataFrame:
     rows = []
     for d in datas:
         row = {'ФИО': d.get('student') or d['name'], 'Группа': d.get('group') or '',
@@ -33,12 +33,15 @@ def results_frame(datas: list[dict]) -> pd.DataFrame:
         row['Максимум'] = sum(s['max'] for s in d.get('scores', [])) if d.get('scores') else None
         row['Отзыв студенту'] = d.get('feedback', '')
         rows.append(row)
+    for r in absent or []:  # из списка группы, работы нет: 0, без примечания
+        rows.append({'ФИО': r['name'], 'Группа': r.get('group', ''), 'Вариант': '', 'Статус': 'нет работы',
+                     'Итого': 0, 'Максимум': 10, 'Отзыв студенту': ''})
     df = pd.DataFrame(rows)
     return df.sort_values(['Группа', 'ФИО']) if len(df) else df
 
 
-def to_excel(datas: list[dict], title: str) -> bytes:
-    df = results_frame(datas)
+def to_excel(datas: list[dict], title: str, absent: list[dict] | None = None) -> bytes:
+    df = results_frame(datas, absent)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine='openpyxl') as xw:
         df.to_excel(xw, sheet_name='Итоги', index=False)
@@ -55,6 +58,14 @@ def to_excel(datas: list[dict], title: str) -> bytes:
         for row in ws.iter_rows(min_row=2):
             for c in row:
                 c.alignment = Alignment(wrap_text=True, vertical='top')
+        # нет работы: красная заливка ячейки «Итого» (FFFF0000)
+        red = PatternFill('solid', fgColor='FFFF0000')
+        cols = list(df.columns)
+        if 'Статус' in cols and 'Итого' in cols:
+            si, ti = cols.index('Статус') + 1, cols.index('Итого') + 1
+            for r in range(2, ws.max_row + 1):
+                if ws.cell(r, si).value == 'нет работы':
+                    ws.cell(r, ti).fill = red
         ws.freeze_panes = 'C2'
         ws.auto_filter.ref = ws.dimensions
         ws.title = 'Итоги'
