@@ -416,6 +416,9 @@ if section == 'Задание':
                           'reference': '', 'criteria': ''})
             st.toast('Сохранено. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
             st.rerun()
+    if not core.has_teacher_criteria(project.load()):
+        st.warning('Критерии и правила не заданы — модель составит их сама для каждой работы. '
+                   'Баллы будут черновыми и могут быть несопоставимы между работами. Заполните «Как оценивать» в разделе «Задание».')
     if variants:
         st.markdown('#### Варианты')
     else:
@@ -530,6 +533,9 @@ elif section == 'Работы':
     if works_all:
         todo = [w for w, d in zip(works_all, datas) if d['status'] in ('загружена', 'ошибка')]
         drafts = [w for w, d in zip(works_all, datas) if not d['confirmed'] and d['status'] == 'готов черновик']
+        if not core.has_teacher_criteria(meta):
+            st.warning('Критерии и правила не заданы — модель составит их сама для каждой работы. '
+                   'Баллы будут черновыми и могут быть несопоставимы между работами. Заполните «Как оценивать» в разделе «Задание».')
         with st.container(horizontal=True, vertical_alignment='center', gap='small', key='toolbar'):
             run_new = st.button(f'Обработать новые ({len(todo)})', type='primary', disabled=not todo, width='content')
             regrade = st.button('Переоценить', width='content', disabled=not drafts,
@@ -698,6 +704,8 @@ elif section == 'Проверка':
     eta = f'≈ {max(1, round(left_n * per / 60))} мин' if left_n else 'всё проверено'
     bits = [f"<b>Вариант {d['variant']}</b> · {escape(plain(variant['title']))}" if variant else '<b>Вариант не определён</b>',
             f'{len(work.pages)} стр.', f'проверено <b>{n_conf}</b> из {len(datas)}', f'осталось {eta}']
+    if d.get('auto_criteria'):
+        bits.append('<span class="st warn">критерии составлены ИИ</span>')
     st.markdown('<div class="plaque">' + '<span>·</span>'.join(f'<span>{x}</span>' for x in bits) + '</div>',
                 unsafe_allow_html=True)
 

@@ -461,6 +461,12 @@ def rules_text(meta: dict | None) -> str:
             + rules + '\n\n')
 
 
+def has_teacher_criteria(meta: dict) -> bool:
+    """Задал ли преподаватель, как оценивать: правила, общие критерии или критерии хотя бы одного варианта."""
+    return bool((meta.get('rules') or '').strip() or (meta.get('criteria') or '').strip() or meta.get('common_criteria')
+                or any(v.get('criteria') for v in meta.get('variants') or []))
+
+
 def criteria_for(v: dict, meta: dict | None = None) -> list[dict]:
     """Общие критерии проверки (если заданы) действуют для всех вариантов, иначе — критерии варианта."""
     common = (meta or {}).get('common_criteria') or []
@@ -523,6 +529,7 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
                 'summary': base['summary'] or 'Работа не подошла ни к одному варианту — проверьте вручную.'}
     got = data.get('scores') or []
     fixed = criteria_for(variants[num - 1], meta)
+    auto = not fixed and not (meta.get('rules') or '').strip()
     if not fixed:  # пункты составила модель по указаниям преподавателя
         fixed = [{'name': g.get('criterion') or f'Пункт {j + 1}', 'max': float(g.get('max') or 1)} for j, g in enumerate(got)]
     scores = []
@@ -535,7 +542,7 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
                        'comment': sc.get('comment', 'модель не оценила этот пункт'),
                        'evidence': sc.get('evidence', ''), 'doubt': bool(sc.get('doubt', j >= len(got)))})
     return {**base, 'variant': str(num), 'variant_no': num, 'variant_title': variants[num - 1]['title'],
-            'scores': scores}
+            'scores': scores, 'auto_criteria': auto}
 
 
 def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str = '') -> dict:
@@ -555,7 +562,8 @@ def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str 
                        'comment': s.get('comment', ''), 'evidence': s.get('evidence', ''),
                        'doubt': bool(s.get('doubt'))})
     student = data.get('student') or {}
-    return {'scores': scores, 'summary': data.get('summary', ''), 'feedback': data.get('feedback', ''), 'variant': str(data.get('variant') or '').strip(),
+    return {'auto_criteria': not has_teacher_criteria(meta),
+            'scores': scores, 'summary': data.get('summary', ''), 'feedback': data.get('feedback', ''), 'variant': str(data.get('variant') or '').strip(),
             'student': (student.get('name') or '').strip(), 'group': re.sub(r'\s*(МКР|КР|ДЗ)\s*\d+.*$', '', student.get('group') or '', flags=re.I).strip()}
 
 
