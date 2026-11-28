@@ -154,11 +154,17 @@ def find_blocks(ink_img: Image.Image) -> list[list[int]]:
             out.append([x1, y1, x2, y2])
             continue
         prof = cv2.GaussianBlur(s8[y1:y2, x1:x2].sum(axis=1).astype(np.float32).reshape(-1, 1), (1, 9), 0).ravel()
+        # дробные черты: длинные тонкие горизонтальные штрихи — рядом с ними не режем (числитель/знаменатель)
+        bars = []
+        nb, lb, sb, _ = cv2.connectedComponentsWithStats(s8[y1:y2, x1:x2])
+        for q in range(1, nb):
+            if sb[q, 2] >= max(.06 * w, 2.5 * sb[q, 3]) and sb[q, 3] <= .35 * line_h:
+                bars.append(sb[q, 1] + sb[q, 3] / 2)
         thr, cuts, k = .12 * prof.max(), [], int(.6 * line_h)
         while k < len(prof) - .6 * line_h:
             win = prof[k:k + int(.8 * line_h)]
             j = k + int(np.argmin(win)) if len(win) else k
-            if prof[j] <= thr:
+            if prof[j] <= thr and not any(abs(j - by) < .75 * line_h for by in bars):
                 cuts.append(j)
                 k = j + int(.6 * line_h)
             else:
@@ -175,6 +181,23 @@ def find_blocks(ink_img: Image.Image) -> list[list[int]]:
         edge = cx < w * .07 or cx > w * .93 or cy > h * .9 or cy < h * .04
         return fill < .02 or (edge and (bw < w * .15 or fill < .06))
     out = [b for b in out if not junk(b)]
+    # сильно налезающие рамки — одна формула в нескольких рамках: объединяем
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                a, b = out[i], out[j]
+                yov = min(a[3], b[3]) - max(a[1], b[1])
+                xov = min(a[2], b[2]) - max(a[0], b[0])
+                if (yov > .4 * min(a[3] - a[1], b[3] - b[1]) and
+                        xov > .3 * min(a[2] - a[0], b[2] - b[0])):
+                    out[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    out.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
     # мелкие куски (индексы суммы, «k=0», хвосты дробей) — к формуле над/под ними
     out.sort(key=lambda b: (b[3] - b[1]) * (b[2] - b[0]))
     changed = True
