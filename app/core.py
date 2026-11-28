@@ -41,7 +41,7 @@ GRADE_PROMPT = """Ты помогаешь преподавателю прове�
 2. Если в эталоне несколько вариантов, определи вариант работы по условию в шапке или по содержанию решения и оценивай по нему. Выдели из текста критериев отдельные пункты с максимальным баллом каждого. Если максимум не указан, считай 1 балл.
 3. Оцени работу строго по этим пунктам. Не додумывай то, чего нет в расшифровке. Если вывод зависит от неразборчивого места или ошибки распознавания, поставь doubt=true.
 
-## Эталонное решение
+{rules}## Эталонное решение
 {reference}
 
 ## Критерии
@@ -441,15 +441,24 @@ GRADE_V_PROMPT = """Ты помогаешь преподавателю пров�
 
 1. Найди в шапке ФИО студента и учебную группу (только шифр группы, например БТАДБ262).
 2. Определи вариант по условию в шапке работы или, если его нет, по содержанию решения. Если работа не подходит ни к одному варианту, верни variant = 0 и пустые scores.
-3. Оцени работу строго по критериям этого варианта: ровно столько пунктов и в том же порядке. Баллы — от 0 до максимума пункта, шаг 0.5. Не додумывай то, чего нет в расшифровке. Если вывод зависит от неразборчивого места или возможной ошибки распознавания, ставь doubt=true.
+3. Оцени работу строго по критериям этого варианта: ровно столько пунктов и в том же порядке. Баллы — от 0 до максимума пункта, шаг 0.5 (если правила требуют целых — только целые). Не додумывай то, чего нет в расшифровке. Если вывод зависит от неразборчивого места или возможной ошибки распознавания, ставь doubt=true.
 
-{variants}
+{rules}{variants}
 
 ## Расшифровка работы
 {transcript}
 
 Верни только JSON:
 {{"student": {{"name": "<ФИО>", "group": "<группа>"}}, "variant": <номер варианта>, "scores": [{{"points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
+
+
+def rules_text(meta: dict | None) -> str:
+    """Правила оценивания преподавателя: идут в запрос перед вариантами и важнее общих указаний."""
+    rules = ((meta or {}).get('rules') or '').strip()
+    if not rules:
+        return ''
+    return ('## Правила оценивания преподавателя (обязательны; при расхождении с другими указаниями следуй им)\n'
+            + rules + '\n\n')
 
 
 def criteria_for(v: dict, meta: dict | None = None) -> list[dict]:
@@ -494,7 +503,7 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
     if forced:
         transcript = (f'[Вариант определён по условию в шапке: вариант {forced}. Оценивай строго по критериям '
                       f'варианта {forced}.]\n\n' + transcript)
-    raw = chat(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(variants=variants_text(variants, meta),
+    raw = chat(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(rules=rules_text(meta), variants=variants_text(variants, meta),
                                                                      transcript=transcript)}],
                max_tokens=8000, reasoning='low')
     match = re.search(r'\{.*\}', raw, re.S)
@@ -516,7 +525,8 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
     for j, c in enumerate(criteria_for(variants[num - 1], meta)):  # критерии закреплены: имена и максимумы из варианта
         sc = got[j] if j < len(got) else {}
         mx = float(c['max'])
-        pts = round(2 * max(0.0, min(float(sc.get('points') or 0), mx))) / 2
+        pts = max(0.0, min(float(sc.get('points') or 0), mx))
+        pts = float(round(pts)) if meta.get('integer_scores') else round(2 * pts) / 2
         scores.append({'criterion': c['name'], 'max': mx, 'points': pts, 'ai_points': pts,
                        'comment': sc.get('comment', 'модель не оценила этот пункт'),
                        'evidence': sc.get('evidence', ''), 'doubt': bool(sc.get('doubt', j >= len(got)))})
@@ -527,7 +537,7 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
 def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str = '') -> dict:
     if meta.get('variants'):
         return grade_variants(transcript, meta, model, match_variant(condition, meta['variants']) if condition else 0)
-    prompt = GRADE_PROMPT.format(reference=meta.get('reference') or '(не задано)',
+    prompt = GRADE_PROMPT.format(rules=rules_text(meta), reference=meta.get('reference') or '(не задано)',
                                  criteria=meta.get('criteria') or '(не заданы: оцени по эталону, 10 баллов)',
                                  transcript=transcript)
     raw = chat(model, [{'type': 'text', 'text': prompt}], max_tokens=8000, reasoning='low')

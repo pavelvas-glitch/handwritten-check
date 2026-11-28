@@ -129,6 +129,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
 
 /* ---- варианты ---- */
 .crit-chip { display: grid; grid-template-columns: 2rem 1fr; padding: .35rem 0; border-bottom: 1px solid var(--line); font-size: .86rem; }
+.st-key-rules_box { border-bottom: 1px solid var(--line); padding-bottom: 1rem; margin-bottom: .6rem; }
 .st-key-common_crit { border-bottom: 1px solid var(--line); padding-bottom: 1rem; margin-bottom: .6rem; }
 .crit-chip b { color: var(--accent); font-variant-numeric: tabular-nums; }
 .plaque { display:flex; gap: .7rem; flex-wrap: wrap; align-items:center; font-size: .85rem; color: var(--muted); margin: -.2rem 0 .7rem; }
@@ -404,6 +405,21 @@ if section == 'Задание':
         if st.button('Сохранить', type='primary'):
             project.save({**meta, 'reference': reference, 'criteria': criteria})
             st.toast('Сохранено')
+
+    with st.container(key='rules_box'):
+        st.markdown('#### Правила оценивания')
+        st.markdown('<div class="muted">Общие правила проверки свободным текстом: шкала, за что снижать, ориентиры по баллам. '
+                    'Передаются модели при каждой оценке и важнее остальных указаний.</div>', unsafe_allow_html=True)
+        rules = st.text_area('Правила', meta.get('rules', ''), height=240, key='rules_txt', label_visibility='collapsed',
+                             placeholder='Оценка по 10-балльной шкале, целые числа.\n'
+                                         'Предел или теорему нужно записать в общем виде с условиями до применения.\n'
+                                         'Полностью верная работа: 8–9 с замечанием, идеальная: 10.\n…')
+        r1_, r2_, _ = st.columns([1.2, 1.6, 3], vertical_alignment='center')
+        integer = r2_.checkbox('Только целые баллы', value=meta.get('integer_scores', False), key='rules_int')
+        if r1_.button('Сохранить правила', type='primary', width='stretch', key='rules_save'):
+            project.save({**meta, 'rules': rules, 'integer_scores': integer})
+            st.toast('Правила сохранены. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
+            st.rerun()
 
     common = meta.get('common_criteria') or []
     if variants:
