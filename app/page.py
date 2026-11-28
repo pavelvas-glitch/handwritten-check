@@ -130,8 +130,12 @@ def find_blocks(ink_img: Image.Image) -> list[list[int]]:
     for i in range(1, n):
         x, y, bw, bh, _ = st[i]
         ink_px = int(s8[y:y + bh, x:x + bw].sum())
-        near_edge = x < w * .04 or x + bw > w * .96 or y < h * .015 or y + bh > h * .985
-        if ink_px < 120 or bw < w * .025 or (near_edge and (max(bw / bh, bh / bw) > 5 or ink_px / (bw * bh) < .03)):
+        side = x < w * .04 or x + bw > w * .96          # у левого/правого края
+        top_bottom = y < h * .015 or y + bh > h * .985   # у верхнего/нижнего края
+        # кромки листа: вертикальные полосы по бокам и горизонтальные сверху/снизу.
+        # Обычная длинная строка, которая просто начинается у левого края, — не кромка.
+        edge_strip = (side and bh / bw > 5) or (top_bottom and bw / bh > 5)
+        if ink_px < 120 or bw < w * .025 or edge_strip or ((side or top_bottom) and ink_px / (bw * bh) < .03):
             continue
         boxes.append([x, y, x + bw, y + bh])
     # куски одной строки — в одну рамку
