@@ -11,6 +11,7 @@ import shutil
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 import time
+import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -51,7 +52,7 @@ GRADE_PROMPT = """Ты помогаешь преподавателю прове�
 {transcript}
 
 Верни только JSON без пояснений вокруг:
-{{"student": {{"name": "<Фамилия Имя Отчество>", "group": "<группа>"}}, "variant": "<номер или краткое название варианта, если их несколько, иначе пусто>", "scores": [{{"criterion": "<короткое название пункта>", "max": <число>, "points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<общий комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
+{{"student": {{"name": "<Фамилия Имя Отчество>", "group": "<группа>"}}, "scores": [{{"criterion": "<короткое название пункта>", "max": <число>, "points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<общий комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
 
 
 # ---------- конфигурация ----------
@@ -290,11 +291,21 @@ def preprocess(work: Work, force: bool = False) -> None:
 
 # ---------- OpenRouter ----------
 
-def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3, reasoning: str = 'off') -> str:
-    """reasoning: 'off' — без рассуждений (дословный OCR), 'low'/'medium' — для оценивания у моделей с рассуждением."""
+class SchemaUnsupported(RuntimeError):
+    """Модель или провайдер не поддерживают structured output."""
+
+
+def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3, reasoning: str = 'off',
+         schema: dict | None = None, messages: list | None = None) -> str:
+    """reasoning: 'off' — без рассуждений (дословный OCR), 'low'/'medium' — для оценивания у моделей с рассуждением.
+    schema: JSON Schema ответа — включает structured output (json_schema, strict)."""
     payload = {'model': model, 'temperature': 0, 'max_tokens': max_tokens,
-               'messages': [{'role': 'user', 'content': content}],
+               'messages': messages or [{'role': 'user', 'content': content}],
                'reasoning': {'enabled': False} if reasoning == 'off' else {'effort': reasoning}}
+    if schema:
+        payload['response_format'] = {'type': 'json_schema',
+                                      'json_schema': {'name': 'answer', 'strict': True, 'schema': schema}}
+        payload['provider'] = {'require_parameters': True}  # только провайдеры, которые умеют схему
     req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions',
                                  json.dumps(payload).encode(),
                                  {'Authorization': 'Bearer ' + api_key(),
@@ -309,10 +320,42 @@ def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3, re
             if not text or choice.get('finish_reason') == 'length':
                 raise ValueError('пустой или обрезанный ответ')
             return text
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode('utf-8', 'ignore')[:300]
+            if schema and exc.code in (400, 404):
+                raise SchemaUnsupported(body) from exc
+            error = f'HTTP {exc.code}: {body}'
+            time.sleep(2 * (attempt + 1))
         except Exception as exc:  # noqa: BLE001
             error = str(exc)
             time.sleep(2 * (attempt + 1))
     raise RuntimeError(f'OpenRouter: {error}')
+
+
+def chat_json(model: str, content: list, schema_cls, max_tokens: int = 8000, reasoning: str = 'off'):
+    """Ответ строго по Pydantic-схеме: structured output, проверка Pydantic, повтор с текстом ошибки.
+    Если модель не умеет структурированный ответ — обычный запрос с мягким разбором и той же проверкой."""
+    from pydantic import ValidationError
+    from schemas import json_schema
+    schema = json_schema(schema_cls)
+    messages = [{'role': 'user', 'content': content}]
+    use_schema = True
+    last = ''
+    for attempt in range(3):
+        try:
+            raw = chat(model, content, max_tokens, reasoning=reasoning, schema=schema if use_schema else None,
+                       messages=messages)
+        except SchemaUnsupported:
+            use_schema = False
+            continue
+        try:
+            return schema_cls.model_validate(parse_json(raw))
+        except (ValidationError, json.JSONDecodeError, ValueError) as exc:
+            last = str(exc)[:600]
+            messages = messages[:1] + [{'role': 'assistant', 'content': raw[:6000]},
+                                       {'role': 'user', 'content': 'Ответ не соответствует требуемому JSON: '
+                                        f'{last}\nВерни исправленный ответ — только JSON по той же схеме.'}]
+    raise RuntimeError(f'Модель не вернула корректный JSON: {last}')
 
 
 def image_part(path: Path) -> dict:
@@ -354,9 +397,8 @@ def read_header(page: Path, model: str = OCR_MODEL) -> dict:
     buf = io.BytesIO()
     top.save(buf, 'JPEG', quality=92)
     part = {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()}}
-    raw = chat(model, [{'type': 'text', 'text': HEADER_PROMPT}, part], max_tokens=600)
-    m = re.search(r'\{.*\}', raw, re.S)
-    data = parse_json(m.group(0)) if m else {}
+    from schemas import Header
+    data = chat_json(model, [{'type': 'text', 'text': HEADER_PROMPT}, part], Header, max_tokens=600).model_dump()
     bad = lambda v: (not v) or v.strip().startswith('<')
     out = {k: ('' if bad(str(data.get(k) or '')) else str(data.get(k)).strip()) for k in ('name', 'group', 'condition')}
     out['name'] = clean_name(out['name'])
@@ -644,11 +686,10 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
     if forced:
         transcript = (f'[Вариант определён по условию в шапке: вариант {forced}. Оценивай строго по критериям '
                       f'варианта {forced}.]\n\n' + transcript)
-    raw = chat(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(rules=rules_text(meta), variants=variants_text(variants, meta),
-                                                                     transcript=transcript)}],
-               max_tokens=8000, reasoning='low')
-    match = re.search(r'\{.*\}', raw, re.S)
-    data = parse_json(match.group(0) if match else raw)
+    from schemas import GradeResult
+    data = chat_json(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(
+        rules=rules_text(meta), variants=variants_text(variants, meta), transcript=transcript)}],
+        GradeResult, max_tokens=8000, reasoning='low').model_dump()
     try:
         num = int(str(data.get('variant') or 0).strip().split()[0])
     except ValueError:
@@ -688,9 +729,8 @@ def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str 
     prompt = GRADE_PROMPT.format(rules=rules_text(meta), reference=meta.get('reference') or '(не задано)',
                                  criteria=meta.get('criteria') or '(отдельно не заданы — бери пункты и шкалу из указаний преподавателя выше; если их нет, оцени по эталону из 10 баллов)',
                                  transcript=transcript)
-    raw = chat(model, [{'type': 'text', 'text': prompt}], max_tokens=8000, reasoning='low')
-    match = re.search(r'\{.*\}', raw, re.S)
-    data = parse_json(match.group(0) if match else raw)
+    from schemas import GradeFree
+    data = chat_json(model, [{'type': 'text', 'text': prompt}], GradeFree, max_tokens=8000, reasoning='low').model_dump()
     scores = []
     for s in data.get('scores', []):
         mx = float(s.get('max') or 1)

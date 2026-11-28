@@ -242,7 +242,7 @@ PROMPT = """Ты переписываешь рукописную контрол�
 
 ЧТО ВЕРНУТЬ
 • header — шапка работы: name — ФИО так, как написано от руки; group — только шифр группы, без слова «Группа» (например «ТАДБ 262»); condition — печатное условие задачи целиком.
-• blocks — для каждого блока по номеру всё, что написано от руки внутри его красной рамки.
+• blocks — список, по элементу на каждый блок: n — номер блока, text — всё, что написано от руки внутри его красной рамки.
 
 ПОЛНОТА
 • Перепиши ВСЁ внутри рамки, ничего не пропускай: каждую строку, подписи под и над формулами, стрелки с пометками, ответ.
@@ -261,7 +261,7 @@ PROMPT = """Ты переписываешь рукописную контрол�
 • В JSON обратный слэш удваивай: "\\\\frac", "\\\\lim".
 
 Верни только JSON, без пояснений до и после:
-{"header": {"name": "...", "group": "...", "condition": "..."}, "blocks": {"1": "...", "2": "..."}}"""
+{"header": {"name": "...", "group": "...", "condition": "..."}, "blocks": [{"n": 1, "text": "..."}, {"n": 2, "text": "..."}]}"""
 
 
 def img_part(im: Image.Image, max_side: int = 1400) -> dict:
@@ -277,10 +277,9 @@ def recognize(ink_img: Image.Image, boxes: list[list[int]], model: str) -> dict:
     content = [{'type': 'text', 'text': PROMPT}, {'type': 'text', 'text': 'Вся страница:'}, img_part(ink_img)]
     for k, b in enumerate(boxes, 1):
         content += [{'type': 'text', 'text': f'Блок {k}:'}, img_part(framed_crop(ink_img, b), 900)]
-    from core import chat, parse_json
-    import re
-    raw = chat(model, content, max_tokens=8000)
-    m = re.search(r'\{.*\}', raw, re.S)
-    return parse_json(m.group(0)) if m else {}
+    from core import chat_json
+    from schemas import PageResult
+    res = chat_json(model, content, PageResult, max_tokens=8000)
+    return {'header': res.header.model_dump(), 'blocks': {str(b.n): b.text for b in res.blocks}}
 
 
