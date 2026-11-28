@@ -467,7 +467,7 @@ def clean_block_text(text: str, header: dict | None = None) -> str:
         out.append(line)
     while out and not out[0].strip():
         out.pop(0)
-    return line_finder.join_dedup('\n'.join(out).strip(), '')
+    return '\n'.join(out).strip()
 
 
 def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
@@ -781,7 +781,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                 work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
                 raw = recognize_page(work, page, ocr_model, d, first=(k == 0))
                 blocks = [{**b, 'text': clean_block_text(b['text'], d.get('header'))} for b in raw]
-                blocks = dedupe_blocks([b for b in blocks if b['text']])
+                blocks = [b for b in blocks if b['text']]  # без дедупликации: студенты сами повторяют строки
                 hb = header_block(raw, d.get('header')) if k == 0 else None
                 if hb:
                     blocks = [hb] + blocks

@@ -35,8 +35,6 @@ def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallbac
     body = [b for b in blocks if not b.get('header')]
     body = sorted(merge_overlapping([b for b in body if b.get('bbox')]) + [b for b in body if not b.get('bbox')],
                   key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
-    from core import dedupe_blocks
-    body = dedupe_blocks(body)
     framed = [b for b in body if b.get('bbox')]
     if head and not head[0].get('bbox') and framed:  # старые работы: шапка — всё над первым блоком решения
         y_top = min(b['bbox'][1] for b in framed)
