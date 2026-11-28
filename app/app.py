@@ -10,6 +10,10 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 import core
+from grade_total import has_grade, submitted_total
+import model_history
+from work_removal import remove_work
+from student_identity import manual_identity
 import export
 import sverka
 
@@ -94,6 +98,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
              border-bottom: 1px solid var(--line); margin-top: .6rem; }
 .list-head span:nth-child(3), .w-var { text-align: center; }
 .list-head span:nth-child(5), .w-score { text-align: right; }
+[class*="st-key-work_item_"] { position: relative; }
 [class*="st-key-open_"] { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
   max-width: none !important; z-index: 3; margin: 0 !important; }
 [class*="st-key-open_"] > div, [class*="st-key-open_"] button { width: 100% !important; height: 100% !important; }
@@ -191,7 +196,7 @@ def status_text(d: dict) -> str:
 
 
 def total(d: dict) -> tuple[float, float]:
-    return sum(s['points'] for s in d['scores']), sum(s['max'] for s in d['scores'])
+    return submitted_total(d['scores'])
 
 
 def plain(t: str) -> str:
@@ -344,8 +349,29 @@ with st.sidebar:
             else:
                 st.success('Ключ работает')
     with st.expander('Настройки моделей'):
-        ocr_model = st.text_input('OCR', core.OCR_MODEL)
-        grade_model = st.text_input('Оценивание', core.GRADE_MODEL)
+        ocr_presets = (
+            'qwen/qwen3-vl-235b-a22b-instruct', 'qwen/qwen3.5-397b-a17b',
+            'qwen/qwen3-vl-8b-instruct', 'qwen/qwen3-vl-30b-a3b-instruct', 'qwen/qwen4-max',
+        )
+
+        def model_picker(label, role, default, presets):
+            key = f'model_picker_{role}'
+
+            def remember_selection():
+                try:
+                    model_history.remember(role, st.session_state.get(key) or '')
+                except OSError:
+                    st.warning('Модель выбрана, но не удалось записать её в историю.')
+
+            selected = st.selectbox(
+                label, model_history.choices(role, default, presets), key=key,
+                accept_new_options=True, on_change=remember_selection,
+                help='Выберите модель из списка или введите её ID в OpenRouter.',
+            )
+            return (selected or '').strip() or default
+
+        ocr_model = model_picker('OCR', 'ocr', core.OCR_MODEL, ocr_presets)
+        grade_model = model_picker('Оценивание', 'grade', core.GRADE_MODEL, ocr_presets[:2])
         use_enhanced = st.checkbox('OCR по обработанному фото', True)
 
 # ---------- новая проверка ----------
@@ -587,6 +613,11 @@ elif section == 'Работы':
                                 help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
             redo = st.button('Распознать заново', width='content', disabled=not drafts or not ready_crit,
                              help='Повторить OCR и оценку для неподтверждённых работ')
+            with st.popover('Распознать все заново', disabled=bool(running) or not ready_crit,
+                            help='Повторить распознавание и оценивание всех загруженных работ'):
+                st.write(f'Все работы ({len(works_all)}) будут распознаны и оценены заново.')
+                st.write('Текущие расшифровки и баллы будут заменены. Оценки нужно будет подтвердить снова.')
+                redo_all = st.button('Запустить для всех', key='confirm_redo_all', type='primary')
             if running and st.button(f'Отменить всё ({len(running)})', width='content', key='cancel_all',
                                      help='Снять из очереди и остановить идущую обработку'):
                 core.cancel_all(running)
@@ -598,14 +629,14 @@ elif section == 'Работы':
             flt = st.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Подтверждённые'], default='Все',
                                        label_visibility='collapsed', key='flt', width='content') or 'Все'
             query = st.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed', width=300)
-        batch = todo if run_new else drafts if (regrade or redo) else []
+        batch = works_all if redo_all else todo if run_new else drafts if (regrade or redo) else []
         if batch:
             if not (meta.get('criteria') or meta.get('reference') or meta.get('rules') or meta.get('variants')):
                 st.warning('Сначала заполните «Как оценивать» в разделе «Задание».')
             else:
                 for w in batch:
                     core.enqueue(w, meta, use_enhanced=use_enhanced, ocr_model=ocr_model,
-                                 grade_model=grade_model, redo_ocr=redo)
+                                 grade_model=grade_model, redo_ocr=redo or redo_all)
                 st.toast(f'В очереди: {len(batch)}. Можно уже проверять готовые работы.')
                 st.rerun()
 
@@ -702,7 +733,7 @@ elif section == 'Работы':
                     err = f'<div class="w-sub w-err">{escape(d["error"][:140])}</div>' if d.get('error') else ''
                     var = (f'<span class="w-var">вар. {escape(str(d["variant"]))}</span>' if d.get('variant')
                            else '<span class="w-var none">—</span>')
-                    score = f'{fmt(total(d)[0])}<small> / {fmt(total(d)[1])}</small>' if d['scores'] else ''
+                    score = f'{fmt(total(d)[0])}<small> / {fmt(total(d)[1])}</small>' if has_grade(d) else ''
                     info = (f'<div class="w-main" title="{escape(d["name"])}"><div class="w-name">{escape(who(d))}</div>'
                             f'<div class="w-sub">{escape(sub)}</div>{err}</div>{var}'
                             f'<div class="w-pill">{pill(d)}</div><div class="w-score">{score}</div>')
@@ -715,16 +746,33 @@ elif section == 'Работы':
                         c4.button('Открыть', key=f'openb_{w.path.name}', on_click=open_work, args=(w.path.name,),
                                   disabled=not ready_, width='stretch')
                     else:
-                        hint = f'<div class="open-hint">{"Открыть →" if ready_ else ""}</div>'
-                        st.markdown(f'<div class="w-row"><div class="avatar">{escape(initials(d))}</div>{info}{hint}</div>',
-                                    unsafe_allow_html=True)
-                        # невидимая кнопка на всю строку: клик в любом месте открывает работу
-                        if ready_ and st.button('Открыть', key=f'open_{w.path.name}', on_click=open_work,
-                                                args=(w.path.name,)):
-                            st.rerun(scope='app')
-                        if core.is_busy(w) and d['status'] != 'отменяется':
-                            st.button('Отменить', key=f'cancel_{w.path.name}', on_click=core.cancel, args=(w,),
-                                      help='Остановить обработку этой работы')
+                        item, actions = st.columns([8.5, 1.15], gap='small', vertical_alignment='center')
+                        with item.container(key=f'work_item_{w.path.name}'):
+                            hint = f'<div class="open-hint">{"Открыть →" if ready_ else ""}</div>'
+                            st.markdown(f'<div class="w-row"><div class="avatar">{escape(initials(d))}</div>{info}{hint}</div>',
+                                        unsafe_allow_html=True)
+                            if ready_ and st.button('Открыть', key=f'open_{w.path.name}', on_click=open_work,
+                                                    args=(w.path.name,)):
+                                st.rerun(scope='app')
+                        with actions:
+                            if core.is_busy(w):
+                                if d['status'] != 'отменяется':
+                                    st.button('Отменить', key=f'stop_work_{w.path.name}', on_click=core.cancel,
+                                              args=(w,), help='Остановить обработку этой работы')
+                            else:
+                                with st.popover('Удалить', help='Убрать эту работу из проверки'):
+                                    st.write(f"Удалить работу «{d['name']}» из проверки?")
+                                    if st.button('Подтвердить удаление', key=f'remove_confirm_{w.path.name}'):
+                                        try:
+                                            remove_work(project, w)
+                                        except (ValueError, OSError) as exc:
+                                            st.error(f'Не удалось удалить работу: {exc}')
+                                        else:
+                                            if st.session_state.get('work') == w.path.name:
+                                                st.session_state.pop('work', None)
+                                            st.session_state.pop(f'sel_{w.path.name}', None)
+                                            st.toast('Работа удалена из проверки')
+                                            st.rerun(scope='app')
                 if merge_mode and st.session_state.get('section') == 'Проверка':
                     st.rerun(scope='app')
             if not shown:
@@ -790,23 +838,33 @@ elif section == 'Проверка':
 
     new_scores = [{**s_, 'points': float(st.session_state.get(f'score_{wid}_{k}', s_['points']))}
                   for k, s_ in enumerate(d['scores'])]
-    got, mx = sum(x['points'] for x in new_scores), sum(x['max'] for x in new_scores)
+    got, mx = submitted_total(new_scores)
 
     with st.container(key='review_head'):
         h1, h2, h3, h4 = st.columns([2.6, 1.5, 1.1, 1.7], vertical_alignment='center')
         roster = meta.get('roster') or []
+        cur = d.get('student') or ''
+        saved_group = d.get('group') or ''
         if roster:
-            names = [r['name'] for r in roster]
-            cur = d.get('student', '')
+            names = list(dict.fromkeys(r['name'] for r in roster))
             opts = ([cur] if cur and cur not in names else []) + names
             m = d.get('roster_match') or {}
             label = 'ФИО' + {'exact': ' · из списка', 'sure': ' · из списка', 'unsure': ' · проверьте',
                              'none': ' · нет в списке'}.get(m.get('status'), '')
-            name = h1.selectbox(label, opts, index=opts.index(cur) if cur in opts else 0, key=f'name{wid}',
+            name = h1.selectbox(label, opts, index=opts.index(cur) if cur in opts else None,
+                                key=f'name{wid}:{cur}', accept_new_options=True,
+                                placeholder='Выберите из списка или введите ФИО',
                                 help=f"Прочитано на листе: «{d.get('student_raw', '')}»" if d.get('student_raw') else None)
         else:
             name = h1.text_input('ФИО', d.get('student', ''), key=f'name{wid}', placeholder='Не распознано')
-        group = h2.text_input('Группа', d.get('group', ''), key=f'group{wid}', placeholder='Не распознана')
+        name = name or ''
+        group = h2.text_input('Группа', saved_group, key=f'group{wid}:{saved_group}', placeholder='Не распознана')
+        identity_changed = name.strip() != cur or group.strip() != saved_group
+        if h1.button('Сохранить ФИО', key=f'save_identity{wid}', disabled=not identity_changed):
+            identity = manual_identity(name, group, roster)
+            work.update(**identity)
+            st.session_state.pop(f'pdf{wid}', None)
+            st.rerun()
         h3.markdown(f'<div class="score-big">{fmt(got)}<small> / {fmt(mx)}</small></div>'
                     f'<div style="text-align:right;margin-top:.5rem">{pill(d)}</div>', unsafe_allow_html=True)
         with h4:
@@ -950,13 +1008,11 @@ elif section == 'Проверка':
     transcript = st.session_state[tkey]
 
     def save(**extra):
-        nonlocal_group = group
-        for r in meta.get('roster') or []:  # выбрали студента из списка — группа тоже из списка
-            if r['name'] == name and r.get('group'):
-                nonlocal_group = r['group']
-        locked = name != d.get('student', '') or nonlocal_group != d.get('group', '') or d.get('student_locked', False)
-        work.update(transcript=transcript, scores=new_scores, student=name, group=nonlocal_group,
-                    feedback=st.session_state.get(f'fb{wid}', d.get('feedback', '')), student_locked=locked, **extra)
+        identity = manual_identity(name, group, roster) if identity_changed else {}
+        if identity:
+            st.session_state.pop(f'pdf{wid}', None)
+        work.update(transcript=transcript, scores=new_scores,
+                    feedback=st.session_state.get(f'fb{wid}', d.get('feedback', '')), **identity, **extra)
 
     if confirm_btn:
         if d['confirmed']:
@@ -1001,7 +1057,7 @@ else:
     if not works_all:
         st.info('Работ пока нет.')
         st.stop()
-    scored = [d for d in datas if d['scores']]
+    scored = [d for d in datas if has_grade(d)]
     graded = [total(d)[0] for d in scored]
     maxes = [total(d)[1] for d in scored]
     doubts = sum(any(s.get('doubt') for s in d['scores']) for d in datas if not d['confirmed'])

@@ -16,6 +16,8 @@ from openpyxl.styles import Alignment, Font, PatternFill  # noqa: E402
 from openpyxl.utils import get_column_letter  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from grade_total import has_grade, submitted_total
+
 FONT = '/System/Library/Fonts/Supplemental/Arial Unicode.ttf'
 ACCENT = (201, 100, 66)
 
@@ -29,8 +31,9 @@ def results_frame(datas: list[dict], absent: list[dict] | None = None) -> pd.Dat
                'Вариант': d.get('variant') or '', 'Статус': 'подтверждена' if d.get('confirmed') else d['status']}
         for s in d.get('scores', []):
             row[f"{s['criterion']} (из {s['max']:g})"] = s['points']
-        row['Итого'] = sum(s['points'] for s in d.get('scores', [])) if d.get('scores') else None
-        row['Максимум'] = sum(s['max'] for s in d.get('scores', [])) if d.get('scores') else None
+        row['Итого'], row['Максимум'] = (
+            submitted_total(d.get('scores', [])) if has_grade(d) else (None, None)
+        )
         row['Отзыв студенту'] = d.get('feedback', '')
         rows.append(row)
     for r in absent or []:  # из списка группы, работы нет: 0, без примечания
@@ -140,10 +143,9 @@ def work_pages(doc: Doc, title: str, d: dict, pages: list[Path], include_photo: 
     doc.line(18, 12, 60, 12)
     doc.para(title, 9, (115, 114, 108))
     doc.heading(d.get('student') or d['name'], 17)
-    total = sum(s['points'] for s in d.get('scores', []))
-    mx = sum(s['max'] for s in d.get('scores', []))
+    total, mx = submitted_total(d.get('scores', []))
     sub = ' · '.join(x for x in [d.get('group'), f"вариант {d['variant']}" if d.get('variant') else '',
-                                f'{total:g} из {mx:g} баллов' if d.get('scores') else ''] if x)
+                                f'{total:g} из {mx:g} баллов' if has_grade(d) else ''] if x)
     doc.para(sub, 11, (115, 114, 108))
     doc.ln(4)
 

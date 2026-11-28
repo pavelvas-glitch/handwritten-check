@@ -20,3 +20,4 @@ ocr/**
 !ocr/**/
 !ocr/**/*.py
 !ocr/status.md
+app/.model-history.json
