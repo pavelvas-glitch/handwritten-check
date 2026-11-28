@@ -755,8 +755,8 @@ elif section == 'Проверка':
     m1, m2, m3, m4 = st.columns([2.4, 1.3, 1.2, 1], vertical_alignment='center')
     mode = m1.segmented_control('Режим', ['Сверка', 'Оценка', 'Ассистент'], default='Сверка',
                                 key=f'mode{wid}', label_visibility='collapsed') or 'Сверка'
-    view = m2.segmented_control('Фото', ['Чернила', 'Оригинал'], default='Оригинал',
-                                key=f'view{wid}', label_visibility='collapsed') or 'Оригинал'
+    view = m2.segmented_control('Фото', ['Чернила', 'Оригинал'], default='Чернила',
+                                key=f'view{wid}', label_visibility='collapsed') or 'Чернила'
     page_no = 1
     if len(pages) > 1:
         page_no = m3.segmented_control('Страница', list(range(1, len(pages) + 1)), default=1,
