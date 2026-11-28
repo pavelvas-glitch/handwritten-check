@@ -172,9 +172,32 @@ def find_blocks(ink_img: Image.Image) -> list[list[int]]:
         bw, bh = b[2] - b[0], b[3] - b[1]
         fill = s8[b[1]:b[3], b[0]:b[2]].sum() / max(1, bw * bh)
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-        edge = cx < w * .07 or cx > w * .93 or cy > h * .9
+        edge = cx < w * .07 or cx > w * .93 or cy > h * .9 or cy < h * .04
         return fill < .02 or (edge and (bw < w * .15 or fill < .06))
     out = [b for b in out if not junk(b)]
+    # мелкие куски (индексы суммы, «k=0», хвосты дробей) — к формуле над/под ними
+    out.sort(key=lambda b: (b[3] - b[1]) * (b[2] - b[0]))
+    changed = True
+    while changed:
+        changed = False
+        for i, a in enumerate(out):
+            ah, aw = a[3] - a[1], a[2] - a[0]
+            if not (ah < .8 * line_h and aw < w * .15):  # «мелкий» = узкий И ниже строки (k=0, индексы)
+                continue
+            best = None
+            for j, b in enumerate(out):
+                if i == j or (b[3] - b[1]) * (b[2] - b[0]) <= ah * aw:
+                    continue
+                xov = min(a[2], b[2]) - max(a[0], b[0])
+                gap = max(b[1] - a[3], a[1] - b[3], 0)
+                if xov > .5 * aw and gap <= .6 * line_h:
+                    best = j if best is None or gap < max(out[best][1] - a[3], a[1] - out[best][3], 0) else best
+            if best is not None:
+                b = out[best]
+                out[best] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                out.pop(i)
+                changed = True
+                break
     pad = max(3, h // 300)
     return sorted([[int(max(0, a - pad)), int(max(0, b - pad)), int(min(w, c + pad)), int(min(h, d + pad))] for a, b, c, d in out],
                   key=lambda r: (r[1], r[0]))
