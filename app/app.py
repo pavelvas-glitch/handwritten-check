@@ -464,9 +464,10 @@ if section == 'Задание':
                         st.markdown('<div class="muted">Так эталон увидит проверяющий</div>', unsafe_allow_html=True)
                         st.markdown(ref.replace('\n', '  \n'))
             with c2:
-                if common:
-                    st.markdown('<div class="muted" style="margin-bottom:.4rem">Сейчас действуют общие критерии для всех '
-                                'вариантов (сверху). Свои критерии варианта ниже не используются.</div>', unsafe_allow_html=True)
+                st.markdown('<div class="muted" style="margin-bottom:.4rem">'
+                            + ('Заданы свои критерии — этот вариант оценивается по ним.' if v.get('criteria') else
+                               'Своих критериев нет — вариант оценивается по общим из «Как оценивать».')
+                            + '</div>', unsafe_allow_html=True)
                 crit_txt = st.text_area('Критерии варианта — по строке на пункт: «что — баллы — что засчитывать»',
                                         core.criteria_to_text(v.get('criteria', [])), key=f'vk{k}', height=220,
                                         placeholder='Переход к пределу — 2 б. — записано a = ½(a + 81/a)\n'

@@ -457,7 +457,9 @@ def rules_text(meta: dict | None) -> str:
     rules = ((meta or {}).get('rules') or '').strip()
     if not rules:
         return ''
-    return ('## Указания преподавателя: эталон, критерии и правила (обязательны; при расхождении с другими указаниями следуй им)\n'
+    return ('## Указания преподавателя: общие критерии и правила (обязательны)\n'
+            'Если у варианта ниже заданы свои критерии — баллы ставь по ним, а отсюда бери только общие правила '
+            '(шкала, за что снижать). Если у варианта своих критериев нет — оценивай по критериям отсюда.\n\n'
             + rules + '\n\n')
 
 
@@ -468,9 +470,8 @@ def has_teacher_criteria(meta: dict) -> bool:
 
 
 def criteria_for(v: dict, meta: dict | None = None) -> list[dict]:
-    """Общие критерии проверки (если заданы) действуют для всех вариантов, иначе — критерии варианта."""
-    common = (meta or {}).get('common_criteria') or []
-    return common or v.get('criteria', [])
+    """Свои критерии варианта, если заданы; иначе общие (пункты из «Как оценивать» составит модель)."""
+    return v.get('criteria') or (meta or {}).get('common_criteria') or []
 
 
 def variants_text(variants: list[dict], meta: dict | None = None) -> str:
@@ -478,7 +479,7 @@ def variants_text(variants: list[dict], meta: dict | None = None) -> str:
     for k, v in enumerate(variants, 1):
         crit = '\n'.join(f"  {j}. {c['name']} — максимум {c['max']:g}. {c.get('description', '')}"
                          for j, c in enumerate(criteria_for(v, meta), 1)) or \
-            '  (отдельно не заданы — составь пункты и шкалу по указаниям преподавателя; сумма максимумов 10)'
+            '  (у варианта своих нет — используй общие критерии из указаний преподавателя; сумма максимумов 10)'
         out.append(f"## Вариант {k}: {v['title']}\nУсловие: {v['condition']}\nЭталон:\n{v['reference']}\nКритерии:\n{crit}")
     return '\n\n'.join(out)
 
