@@ -455,7 +455,6 @@ def clean_block_text(text: str, header: dict | None = None) -> str:
     import difflib
     cond = _flat((header or {}).get('condition', ''))
     out = []
-    text = normalize_math(text)
     for line in text.split('\n'):
         flat = _flat(line)
         if HEADER_LINE.search(line):
@@ -478,7 +477,7 @@ def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
     group = re.sub(r'(?i)^\s*групп[аы]\s*', '', h.get('group') or '').strip()
     first = ' · '.join(x for x in [f"Ф.И.О. {h['name']}" if h.get('name') else '',
                                    f"Группа {group}" if group else ''] if x)
-    text = '\n'.join(x for x in [first, normalize_math(h.get('condition', ''))] if x)
+    text = '\n'.join(x for x in [first, h.get('condition', '')] if x)
     if not text:
         return None
     cond = _flat(h.get('condition', ''))

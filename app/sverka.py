@@ -109,6 +109,6 @@ text.addEventListener('click', e => {{ const r = e.target.closest('.ln'); if (r)
 inner.addEventListener('mouseover', e => {{ const b = e.target.closest('.box'); if (b) on(b.dataset.i, false, true); }});
 document.addEventListener('mouseleave', () => document.querySelectorAll('.on').forEach(e => e.classList.remove('on')));
 const render = () => window.renderMathInElement && renderMathInElement(text, {{delimiters: [
-  {{left: '$$', right: '$$', display: true}}, {{left: '\\[', right: '\\]', display: true}}, {{left: '$', right: '$', display: false}}, {{left: '\\(', right: '\\)', display: false}}], throwOnError: false}});
+  {{left: '$$', right: '$$', display: true}}, {{left: '$', right: '$', display: false}}], throwOnError: false}});
 if (window.renderMathInElement) render(); else window.addEventListener('load', render);
 </script>"""
