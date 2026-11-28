@@ -36,7 +36,14 @@ def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallbac
     body = sorted(merge_overlapping([b for b in body if b.get('bbox')]) + [b for b in body if not b.get('bbox')],
                   key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
     from core import dedupe_blocks
-    blocks = head + dedupe_blocks(body)
+    body = dedupe_blocks(body)
+    framed = [b for b in body if b.get('bbox')]
+    if head and not head[0].get('bbox') and framed:  # старые работы: шапка — всё над первым блоком решения
+        y_top = min(b['bbox'][1] for b in framed)
+        if y_top > .03:
+            head = [{**head[0], 'bbox': [min(b['bbox'][0] for b in framed), .01,
+                                         max(b['bbox'][2] for b in framed), round(y_top - .004, 4)]}]
+    blocks = head + body
     data = json.dumps(blocks or [{'bbox': None, 'text': t} for t in fallback_text.split('\n') if t.strip()],
                       ensure_ascii=False)
     note = '' if blocks else ('<div class="note">Для этой работы нет координат строк — переобработайте её, '

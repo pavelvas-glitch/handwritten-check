@@ -401,9 +401,15 @@ def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
     if not text:
         return None
     cond = _flat(h.get('condition', ''))
-    hit = [b for b in raw_blocks if b.get('bbox') and (HEADER_LINE.search(b['text']) or
-                                                        (cond and len(_flat(b['text'])) >= 12 and _flat(b['text'])[:40] in cond))]
-    bbox = min(hit, key=lambda b: b['bbox'][1])['bbox'] if hit else None
+    is_head = lambda b: (not b['text'].strip() or HEADER_LINE.search(b['text']) or
+                         (cond and len(_flat(b['text'])) >= 12 and _flat(b['text'])[:40] in cond))
+    top = []  # блоки шапки — подряд сверху, до первого блока с решением
+    for b in sorted([b for b in raw_blocks if b.get('bbox')], key=lambda b: b['bbox'][1]):
+        if not is_head(b):
+            break
+        top.append(b['bbox'])
+    bbox = ([min(r[0] for r in top), min(r[1] for r in top), max(r[2] for r in top), max(r[3] for r in top)]
+            if top else None)
     return {'bbox': bbox, 'text': text, 'header': True}
 
 
@@ -494,9 +500,9 @@ def recognize_page(work: Work, page: Path, model: str, d: dict, first: bool) -> 
     out = []
     for k, (x1, y1, x2, y2) in enumerate(boxes, 1):
         t = str(texts.get(str(k), '') or '').strip()
-        if t:
-            out.append({'bbox': [round(x1 / W, 4), round(y1 / H, 4), round(x2 / W, 4), round(y2 / H, 4)], 'text': t,
-                        'detector': 'opencv-page'})
+        # пустые блоки тоже возвращаем: вверху листа это шапка, по ним строится её рамка
+        out.append({'bbox': [round(x1 / W, 4), round(y1 / H, 4), round(x2 / W, 4), round(y2 / H, 4)], 'text': t,
+                    'detector': 'opencv-page'})
     return out
 
 
