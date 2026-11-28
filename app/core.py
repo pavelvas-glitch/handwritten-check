@@ -171,10 +171,19 @@ def images_in(folder: Path) -> list[Path]:
     return sorted(f for f in folder.iterdir() if f.suffix.lower() in IMAGE_EXT)
 
 
+SAMPLES = APP_DIR.parent / 'samples'  # фото МКР в репозитории
+
+
 def candidate_folders() -> list[Path]:
-    """Папки с фото рядом с проектом (например «мкр 4»)."""
-    return sorted(d for d in ROOT.iterdir() if d.is_dir() and not d.name.startswith('.')
-                  and d.name != 'work' and images_in(d))
+    """Папки с фото: work/samples/* и папки рядом с проектом (например «мкр 4»)."""
+    found = {}
+    for base in (SAMPLES, ROOT):
+        if not base.exists():
+            continue
+        for d in sorted(base.iterdir()):
+            if d.is_dir() and not d.name.startswith('.') and d.name not in ('work', 'samples') and images_in(d):
+                found.setdefault(d.name.strip(), d)
+    return [found[k] for k in sorted(found)]
 
 
 @dataclass
