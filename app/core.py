@@ -530,7 +530,8 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
                 'summary': base['summary'] or 'Работа не подошла ни к одному варианту — проверьте вручную.'}
     got = data.get('scores') or []
     fixed = criteria_for(variants[num - 1], meta)
-    auto = not fixed and not (meta.get('rules') or '').strip()
+    if not fixed and not (meta.get('rules') or '').strip():
+        raise RuntimeError(f'У варианта {num} нет критериев, и общие в «Как оценивать» не заданы')
     if not fixed:  # пункты составила модель по указаниям преподавателя
         fixed = [{'name': g.get('criterion') or f'Пункт {j + 1}', 'max': float(g.get('max') or 1)} for j, g in enumerate(got)]
     scores = []
@@ -543,10 +544,12 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
                        'comment': sc.get('comment', 'модель не оценила этот пункт'),
                        'evidence': sc.get('evidence', ''), 'doubt': bool(sc.get('doubt', j >= len(got)))})
     return {**base, 'variant': str(num), 'variant_no': num, 'variant_title': variants[num - 1]['title'],
-            'scores': scores, 'auto_criteria': auto}
+            'scores': scores}
 
 
 def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str = '') -> dict:
+    if not has_teacher_criteria(meta):
+        raise RuntimeError('Не заданы критерии: заполните «Как оценивать» в разделе «Задание»')
     if meta.get('variants'):
         return grade_variants(transcript, meta, model, match_variant(condition, meta['variants']) if condition else 0)
     prompt = GRADE_PROMPT.format(rules=rules_text(meta), reference=meta.get('reference') or '(не задано)',
@@ -563,8 +566,7 @@ def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str 
                        'comment': s.get('comment', ''), 'evidence': s.get('evidence', ''),
                        'doubt': bool(s.get('doubt'))})
     student = data.get('student') or {}
-    return {'auto_criteria': not has_teacher_criteria(meta),
-            'scores': scores, 'summary': data.get('summary', ''), 'feedback': data.get('feedback', ''), 'variant': str(data.get('variant') or '').strip(),
+    return {'scores': scores, 'summary': data.get('summary', ''), 'feedback': data.get('feedback', ''), 'variant': str(data.get('variant') or '').strip(),
             'student': (student.get('name') or '').strip(), 'group': re.sub(r'\s*(МКР|КР|ДЗ)\s*\d+.*$', '', student.get('group') or '', flags=re.I).strip()}
 
 
