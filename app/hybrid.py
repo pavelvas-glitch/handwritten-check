@@ -81,6 +81,8 @@ def merge_same_line(blocks: list[dict], w: int, gap: float = .04) -> list[dict]:
             for j in range(len(blocks)):
                 if i == j:
                     continue
+                if blocks[j].get('source') != 'OpenCV':
+                    continue  # приклеиваем только куски добора, строки DocLayout не склеиваем между собой
                 a, b = blocks[i]['bbox'], blocks[j]['bbox']
                 ov = min(a[3], b[3]) - max(a[1], b[1])
                 small_h = min(a[3] - a[1], b[3] - b[1])

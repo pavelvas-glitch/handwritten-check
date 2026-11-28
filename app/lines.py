@@ -140,7 +140,7 @@ def join_dedup(first: str, second: str, sim: float = .7) -> str:
     return '\n'.join(out).strip()
 
 
-def merge_overlapping(items: list[dict], min_frac: float = .25, key: str = 'bbox') -> list[dict]:
+def merge_overlapping(items: list[dict], min_frac: float = .7, key: str = 'bbox') -> list[dict]:
     """Сливает пересекающиеся и вложенные рамки в одну общую, пока есть что сливать.
     Тексты (если есть): вложенный блок поглощается внешним, у пересекающихся — склеиваются сверху вниз."""
     items = [dict(it) for it in items]
