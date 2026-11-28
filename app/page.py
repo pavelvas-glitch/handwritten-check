@@ -242,7 +242,7 @@ PROMPT = """Ты переписываешь рукописную контрол�
 
 ЧТО ВЕРНУТЬ
 • header — шапка работы: name — ФИО так, как написано от руки; group — только шифр группы, без слова «Группа» (например «ТАДБ 262»); condition — печатное условие задачи целиком.
-• blocks — список, по элементу на каждый блок: n — номер блока, text — всё, что написано от руки внутри его красной рамки.
+• blocks — список РОВНО из стольких элементов, сколько блоков (число указано ниже), по порядку: n — номер блока от 1, text — всё, что написано от руки внутри его красной рамки. Пустые блоки тоже включай с text "" — номера не сдвигай и не пропускай.
 
 ПОЛНОТА
 • Перепиши ВСЁ внутри рамки, ничего не пропускай: каждую строку, подписи под и над формулами, стрелки с пометками, ответ.
@@ -274,12 +274,19 @@ def img_part(im: Image.Image, max_side: int = 1400) -> dict:
 
 
 def recognize(ink_img: Image.Image, boxes: list[list[int]], model: str) -> dict:
-    content = [{'type': 'text', 'text': PROMPT}, {'type': 'text', 'text': 'Вся страница:'}, img_part(ink_img)]
+    content = [{'type': 'text', 'text': PROMPT + f'\n\nВсего блоков: {len(boxes)} — в blocks должно быть ровно {len(boxes)} элементов, n от 1 до {len(boxes)}.'},
+               {'type': 'text', 'text': 'Вся страница:'}, img_part(ink_img)]
     for k, b in enumerate(boxes, 1):
         content += [{'type': 'text', 'text': f'Блок {k}:'}, img_part(framed_crop(ink_img, b), 900)]
     from core import chat_json
     from schemas import PageResult
     res = chat_json(model, content, PageResult, max_tokens=8000)
-    return {'header': res.header.model_dump(), 'blocks': {str(b.n): b.text for b in res.blocks}}
+    got = res.blocks
+    if len(got) == len(boxes):            # ровно по элементу на блок — сопоставляем по порядку
+        mapped = {str(k): b.text for k, b in enumerate(got, 1)}
+    else:                                  # иначе по номерам; нумерация с нуля — сдвиг на 1
+        shift = 1 if got and min(b.n for b in got) == 0 else 0
+        mapped = {str(b.n + shift): b.text for b in got}
+    return {'header': res.header.model_dump(), 'blocks': mapped}
 
 

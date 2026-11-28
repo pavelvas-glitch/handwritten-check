@@ -420,24 +420,34 @@ HEADER_LINE = re.compile(r'(ф\.?\s*и\.?\s*о\.?|^\s*групп[аы]\b|\bмк�
 
 
 def normalize_math(text: str) -> str:
-    """Приводит LaTeX от разных моделей к виду, который отрисовывается: убирает aligned/&/\\\\,
-    а строку с LaTeX-командами без $…$ целиком оборачивает в $…$."""
-    text = re.sub(r'\\(begin|end)\{(aligned|align\*?|gathered|array|eqnarray\*?)\}(\{[^}]*\})?', '', text)
+    r"""Приводит LaTeX от разных моделей к виду, который отрисовывается.
+    \( \) и \[ \] → $ $ и $$ $$; уже размеченные формулы не трогаются (cases/array KaTeX рисует сам);
+    вне формул убираются aligned/&/\\ и строка с LaTeX-командами без $ оборачивается в $…$."""
     text = re.sub(r'\\q?quad\b', ' ', text)
+    text = re.sub(r'\\\((.+?)\\\)', lambda m: '$' + m.group(1).strip() + '$', text, flags=re.S)
+    text = re.sub(r'\\\[(.+?)\\\]', lambda m: '$$' + m.group(1).strip() + '$$', text, flags=re.S)
+    keep: list[str] = []
+
+    def stash(m):
+        keep.append(m.group(0).replace('\n', ' '))
+        return f'\x00{len(keep) - 1}\x00'
+
+    text = re.sub(r'\$\$.+?\$\$|\$[^$]+?\$', stash, text, flags=re.S)  # готовые формулы — под защиту
+    text = re.sub(r'\\(begin|end)\{(aligned|align\*?|gathered|eqnarray\*?)\}', '', text)
     lines = []
     for line in re.split(r'\n|\\\\(?![a-zA-Z])', text):
         line = line.replace('&=', '=').replace('&', ' ').strip()
         if not line:
             lines.append('')
             continue
-        if '$' not in line and re.search(r'\\(frac|lim|sin|cos|ln|log|sqrt|sum|int|Delta|cdot|to|infty|left|right|alpha|varepsilon|neq?|geq?|leq?|pm)\b|[\^_]\{', line):
+        bare = re.sub(r'\x00\d+\x00', '', line)
+        if re.search(r'\\(frac|lim|sin|cos|ln|log|sqrt|sum|int|Delta|cdot|to|infty|left|right|alpha|varepsilon|neq?|geq?|leq?|pm)\b|[\^_]\{', bare) \
+                and '\x00' not in line:
             words = re.match(r'^([А-Яа-яЁё][А-Яа-яЁё .,:;—-]*?)\s+(?=[^А-Яа-яЁё])', line)
-            if words:  # русские слова в начале — текстом, остальное — формулой
-                line = words.group(1) + ' $' + line[words.end():].strip() + '$'
-            else:
-                line = '$' + line + '$'
+            line = (words.group(1) + ' $' + line[words.end():].strip() + '$') if words else '$' + line + '$'
         lines.append(line)
-    return '\n'.join(lines).strip()
+    out = '\n'.join(lines).strip()
+    return re.sub(r'\x00(\d+)\x00', lambda m: keep[int(m.group(1))], out)
 
 
 def clean_block_text(text: str, header: dict | None = None) -> str:
@@ -468,7 +478,7 @@ def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
     group = re.sub(r'(?i)^\s*групп[аы]\s*', '', h.get('group') or '').strip()
     first = ' · '.join(x for x in [f"Ф.И.О. {h['name']}" if h.get('name') else '',
                                    f"Группа {group}" if group else ''] if x)
-    text = '\n'.join(x for x in [first, h.get('condition', '')] if x)
+    text = '\n'.join(x for x in [first, normalize_math(h.get('condition', ''))] if x)
     if not text:
         return None
     cond = _flat(h.get('condition', ''))
