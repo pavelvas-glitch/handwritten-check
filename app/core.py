@@ -505,10 +505,20 @@ def transcribe_page(work: Work, page: Path, use_enhanced: bool = True, model: st
     return chat(model, [{'type': 'text', 'text': OCR_PROMPT}, image_part(src)])
 
 
+def _first_json(text: str) -> dict:
+    """Первый цельный JSON-объект в тексте; всё, что модель дописала после него, игнорируется."""
+    start = text.find('{')
+    if start < 0:
+        raise json.JSONDecodeError('нет JSON-объекта', text, 0)
+    obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    return obj
+
+
 def parse_json(text: str) -> dict:
-    r"""JSON от модели, где LaTeX (\lim, \frac, \to) часто записан одним слэшем."""
+    r"""JSON от модели, где LaTeX (\lim, \frac, \to) часто записан одним слэшем,
+    а после объекта иногда идёт лишний текст («Extra data»)."""
     try:
-        return json.loads(text)
+        return _first_json(text)
     except json.JSONDecodeError:
         pass
     out, i = [], 0
@@ -528,7 +538,7 @@ def parse_json(text: str) -> dict:
         else:
             out.append('\\\\')
             i += 1
-    return json.loads(''.join(out))
+    return _first_json(''.join(out))
 
 
 GRADE_V_PROMPT = """Ты помогаешь преподавателю проверять письменную контрольную. В контрольной несколько вариантов; у каждого своё условие, эталон и закреплённые критерии. Ниже все варианты и дословная расшифровка работы студента (возможны ошибки распознавания; [неразборчиво] — нечитаемое место).
