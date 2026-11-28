@@ -322,6 +322,12 @@ def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3, re
             return text
         except urllib.error.HTTPError as exc:
             body = exc.read().decode('utf-8', 'ignore')[:300]
+            if exc.code == 400 and 'reasoning is mandatory' in body.lower() and payload.get('reasoning', {}).get('enabled') is False:
+                payload['reasoning'] = {'effort': 'low'}  # модель не умеет без рассуждений (Gemini Flash и др.)
+                payload['max_tokens'] = max(payload['max_tokens'], 8000)
+                req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions', json.dumps(payload).encode(),
+                                             {'Authorization': 'Bearer ' + api_key(), 'Content-Type': 'application/json'})
+                continue
             if schema and exc.code in (400, 404):
                 raise SchemaUnsupported(body) from exc
             error = f'HTTP {exc.code}: {body}'
