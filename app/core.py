@@ -371,11 +371,33 @@ def clean_name(name: str) -> str:
 HEADER_LINE = re.compile(r'(ф\.?\s*и\.?\s*о\.?|^\s*групп[аы]\b|\bмкр\s*\d|<[^<>]{1,20}>|^\W*пустой ответ\W*$)', re.I)
 
 
+def normalize_math(text: str) -> str:
+    """Приводит LaTeX от разных моделей к виду, который отрисовывается: убирает aligned/&/\\\\,
+    а строку с LaTeX-командами без $…$ целиком оборачивает в $…$."""
+    text = re.sub(r'\\(begin|end)\{(aligned|align\*?|gathered|array|eqnarray\*?)\}(\{[^}]*\})?', '', text)
+    text = re.sub(r'\\q?quad\b', ' ', text)
+    lines = []
+    for line in re.split(r'\n|\\\\(?![a-zA-Z])', text):
+        line = line.replace('&=', '=').replace('&', ' ').strip()
+        if not line:
+            lines.append('')
+            continue
+        if '$' not in line and re.search(r'\\(frac|lim|sin|cos|ln|log|sqrt|sum|int|Delta|cdot|to|infty|left|right|alpha|varepsilon|neq?|geq?|leq?|pm)\b|[\^_]\{', line):
+            words = re.match(r'^([А-Яа-яЁё][А-Яа-яЁё .,:;—-]*?)\s+(?=[^А-Яа-яЁё])', line)
+            if words:  # русские слова в начале — текстом, остальное — формулой
+                line = words.group(1) + ' $' + line[words.end():].strip() + '$'
+            else:
+                line = '$' + line + '$'
+        lines.append(line)
+    return '\n'.join(lines).strip()
+
+
 def clean_block_text(text: str, header: dict | None = None) -> str:
     """Убирает из текста блока шапку (ФИО, группа, МКР), заглушки и строки, повторяющие печатное условие."""
     import difflib
     cond = _flat((header or {}).get('condition', ''))
     out = []
+    text = normalize_math(text)
     for line in text.split('\n'):
         flat = _flat(line)
         if HEADER_LINE.search(line):
@@ -395,8 +417,9 @@ def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
     """Шапка одним блоком в начале расшифровки: ФИО, группа и условие из отдельного чтения шапки.
     Рамка — верхний блок, где модель встретила шапку или условие (для подсветки на фото)."""
     h = header or {}
+    group = re.sub(r'(?i)^\s*групп[аы]\s*', '', h.get('group') or '').strip()
     first = ' · '.join(x for x in [f"Ф.И.О. {h['name']}" if h.get('name') else '',
-                                   f"Группа {h['group']}" if h.get('group') else ''] if x)
+                                   f"Группа {group}" if group else ''] if x)
     text = '\n'.join(x for x in [first, h.get('condition', '')] if x)
     if not text:
         return None
