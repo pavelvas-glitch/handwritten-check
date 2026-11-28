@@ -221,6 +221,10 @@ class Work:
     def ink(self, page: Path) -> Path:
         return self.enhanced if page == self.original else page.with_name(page.stem + '_ink.png')
 
+    def flat(self, page: Path) -> Path:
+        """Выровненный лист (перспектива или поворот по строкам) — всё дальнейшее строится по нему."""
+        return page.with_name(page.stem + '_flat.jpg')
+
     @property
     def page(self) -> Path:
         return self.path / 'page.jpg'
@@ -273,12 +277,15 @@ def make_page(work: Work) -> None:
     Image.fromarray(level_lighting(np.asarray(page))).save(work.page, quality=92)
 
 
-def preprocess(work: Work) -> None:
+def preprocess(work: Work, force: bool = False) -> None:
+    """Выравнивание листа → «чернила». Всё, что потом уходит в модель, строится по ним."""
+    import page as pg
     for page in work.pages:
-        if work.ink(page).exists():
+        if not force and work.flat(page).exists() and work.ink(page).exists():
             continue
-        image = Image.open(page).convert('RGB')
-        enhance_ink(Image.fromarray(level_lighting(np.asarray(image)))).save(work.ink(page))
+        flat, _ = pg.flatten_page(Image.open(page))
+        flat.convert('RGB').save(work.flat(page), quality=92)
+        pg.make_ink(flat).save(work.ink(page))
 
 
 # ---------- OpenRouter ----------
@@ -341,7 +348,7 @@ HEADER_PROMPT = """Это верх первой страницы контрол�
 
 
 def read_header(page: Path, model: str = OCR_MODEL) -> dict:
-    """ФИО, группа и условие — по цветному оригиналу верхней части листа (почерк в шапке на «чернилах» читается хуже)."""
+    """ФИО, группа и условие по верхней части «чернил» (запасной путь, если общий запрос не вернул шапку)."""
     im = Image.open(page).convert('RGB')
     top = im.crop((0, 0, im.width, int(im.height * .3)))
     buf = io.BytesIO()
@@ -466,6 +473,31 @@ def transcribe_blocks(work: Work, page: Path, model: str = OCR_MODEL) -> list[di
             blocks.append({'bbox': [round(float(v), 4) for v in (x1 / W, y1 / H, x2 / W, y2 / H)], 'text': text,
                            'detector': how})
     return blocks
+
+
+def recognize_page(work: Work, page: Path, model: str, d: dict, first: bool) -> list[dict]:
+    """Один запрос на страницу: «чернила» целиком + все блоки OpenCV. Шапку берёт из ответа (на первой странице)."""
+    import page as pg
+    ink = Image.open(work.ink(page)).convert('RGB')
+    boxes = pg.find_blocks(ink)
+    if not boxes:
+        return []
+    res = pg.recognize(ink, boxes, model)
+    if first:
+        h = res.get('header') or {}
+        bad = lambda v: (not v) or str(v).strip().startswith('<')
+        d['header'] = {k: ('' if bad(h.get(k)) else str(h.get(k)).strip()) for k in ('name', 'group', 'condition')}
+        d['header']['name'] = clean_name(d['header']['name'])
+        work.update(header=d['header'])
+    W, H = ink.size
+    texts = res.get('blocks') or {}
+    out = []
+    for k, (x1, y1, x2, y2) in enumerate(boxes, 1):
+        t = str(texts.get(str(k), '') or '').strip()
+        if t:
+            out.append({'bbox': [round(x1 / W, 4), round(y1 / H, 4), round(x2 / W, 4), round(y2 / H, 4)], 'text': t,
+                        'detector': 'opencv-page'})
+    return out
 
 
 def transcribe_page(work: Work, page: Path, use_enhanced: bool = True, model: str = OCR_MODEL) -> str:
@@ -637,17 +669,15 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
     """Полный цикл для одной работы; ошибки сохраняются в work.json."""
     try:
         d = work.load()
-        if not all(work.ink(pg).exists() for pg in work.pages):
+        if redo_ocr or not all(work.ink(p_).exists() and work.flat(p_).exists() for p_ in work.pages):
             work.update(status='предобработка')
-            preprocess(work)
+            preprocess(work, force=redo_ocr)
         if redo_ocr or not d.get('transcript'):
             work.update(status='распознавание')
             old = d.get('page_transcripts') or []
             old_blocks = d.get('page_blocks') or []
-            if redo_ocr or not d.get('header'):
-                work.update(status='шапка')
-                d['header'] = read_header(work.pages[0], ocr_model)
-                work.update(header=d['header'])
+            if redo_ocr:
+                d['header'] = {}
             texts, page_blocks = [], []
             for k, page in enumerate(work.pages):
                 if not redo_ocr and k < len(old) and old[k]:
@@ -655,7 +685,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                     page_blocks.append(old_blocks[k] if k < len(old_blocks) else [])
                     continue
                 work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
-                raw = transcribe_blocks(work, page, ocr_model) or []
+                raw = recognize_page(work, page, ocr_model, d, first=(k == 0))
                 blocks = [{**b, 'text': clean_block_text(b['text'], d.get('header'))} for b in raw]
                 blocks = dedupe_blocks([b for b in blocks if b['text']])
                 hb = header_block(raw, d.get('header')) if k == 0 else None
@@ -672,7 +702,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
         d = work.load()
         if not d.get('header'):
             work.update(status='шапка')
-            d['header'] = read_header(work.pages[0], ocr_model)
+            d['header'] = read_header(work.ink(work.pages[0]), ocr_model)
             work.update(header=d['header'])
         work.update(status='оценивание')
         h = d['header']

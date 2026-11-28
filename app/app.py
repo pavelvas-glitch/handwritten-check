@@ -763,7 +763,8 @@ elif section == 'Проверка':
                                        format_func=lambda k: f'стр. {k}', key=f'pg{wid}',
                                        label_visibility='collapsed') or 1
     page = pages[page_no - 1]
-    img = work.ink(page) if view == 'Чернила' and work.ink(page).exists() else page
+    shown = work.flat(page) if work.flat(page).exists() else page  # выровненный лист, если есть
+    img = work.ink(page) if view == 'Чернила' and work.ink(page).exists() else shown
     tkey = f't{wid}'
     if tkey not in st.session_state:
         st.session_state[tkey] = d['transcript']
@@ -828,7 +829,7 @@ elif section == 'Проверка':
                 chat_ui(d.get('chat', []), lambda h: work.update(chat=h), [d], f'w{wid}', 720,
                         ['Где в решении ошибка?', 'Сверь расшифровку с фото: что прочитано неверно?',
                          'Почему поставлен такой балл?', 'Есть ли в работе обоснование ответа?'],
-                        image=page, intro='Ассистент видит фото, расшифровку, баллы, эталон и критерии этой работы.')
+                        image=work.ink(page) if work.ink(page).exists() else page, intro='Ассистент видит фото, расшифровку, баллы, эталон и критерии этой работы.')
             else:
                 with st.container(height=780, border=False):
                     ref_panel()
