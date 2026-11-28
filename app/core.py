@@ -332,7 +332,7 @@ BLOCKS_PROMPT = """На фото страницы контрольной кра�
 
 CROP_PROMPT = """Дословно перепиши всё видимое рукописное содержание этой вырезки контрольной. Сохрани порядок и переносы строк, исходный вид выражений, числители и знаменатели, индексы, степени, знаки и ошибки автора. Формулы в LaTeX внутри $...$. Не решай задачу, не исправляй, не упрощай (например, 0/1 оставь дробью), не продолжай мысль и не додумывай обрезанное. Зачёркнутое перепиши, если читается, как ~~текст~~. Где прочитать невозможно, поставь [неразборчиво].
 Красная рамка обозначает основной блок. Переписывай только записи, принадлежащие основному блоку. За рамкой используй поля только для завершения символов и формул, которые начинаются внутри рамки. Игнорируй соседние строки и обрывки за рамкой.
-Печатный текст (условие задания, слова «Ф.И.О.», «Группа», «МКР») не переписывай. Если в рамке шапка с рукописными ФИО и группой, верни «Ф.И.О. <ФИО> Группа <группа>». Если в рамке только печатный текст, верни пустой ответ.
+Шапку работы (Ф.И.О., фамилию, группу, «МКР») и печатный текст условия НИКОГДА не переписывай — они читаются отдельно. Если в рамке только шапка или печатный текст, верни пустой ответ.
 Верни только транскрипцию, без вступления и комментариев."""
 
 
@@ -359,6 +359,31 @@ def read_header(page: Path, model: str = OCR_MODEL) -> dict:
 def clean_name(name: str) -> str:
     name = re.sub(r'(?i)ф\.?\s*и\.?\s*о\.?:?', '', name)
     return re.sub(r'\s+', ' ', re.sub(r'\d+', '', name)).strip(' .,:')
+
+
+HEADER_LINE = re.compile(r'(ф\.?\s*и\.?\s*о\.?|^\s*групп[аы]\b|\bмкр\s*\d|<[^<>]{1,20}>)', re.I)
+
+
+def clean_block_text(text: str, header: dict | None = None) -> str:
+    """Убирает из текста блока шапку (ФИО, группа, МКР), заглушки и строки, повторяющие печатное условие."""
+    import difflib
+    cond = _flat((header or {}).get('condition', ''))
+    out = []
+    for line in text.split('\n'):
+        flat = _flat(line)
+        if HEADER_LINE.search(line):
+            continue
+        if cond and len(flat) >= 12 and (flat in cond or difflib.SequenceMatcher(None, flat, cond).find_longest_match(
+                0, len(flat), 0, len(cond)).size >= .8 * len(flat)):
+            continue
+        out.append(line)
+    while out and not out[0].strip():
+        out.pop(0)
+    return '\n'.join(out).strip()
+
+
+def _flat(t: str) -> str:
+    return re.sub(r'[^0-9a-zа-яё]', '', re.sub(r'\\[a-zA-Z]+', '', t.lower()))
 
 
 def _detect_boxes(original: Image.Image, ink: Image.Image) -> tuple[list[list[int]], str]:
@@ -582,6 +607,10 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
             work.update(status='распознавание')
             old = d.get('page_transcripts') or []
             old_blocks = d.get('page_blocks') or []
+            if redo_ocr or not d.get('header'):
+                work.update(status='шапка')
+                d['header'] = read_header(work.pages[0], ocr_model)
+                work.update(header=d['header'])
             texts, page_blocks = [], []
             for k, page in enumerate(work.pages):
                 if not redo_ocr and k < len(old) and old[k]:
@@ -590,6 +619,9 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                     continue
                 work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
                 blocks = transcribe_blocks(work, page, ocr_model)
+                for b in blocks or []:
+                    b['text'] = clean_block_text(b['text'], d.get('header'))
+                blocks = [b for b in blocks or [] if b['text']]
                 if blocks:
                     page_blocks.append(blocks)
                     texts.append('\n'.join(b['text'] for b in blocks))
@@ -599,7 +631,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
             text = join_pages(texts)
             work.update(transcript=text, transcript_ocr=text, page_transcripts=texts, page_blocks=page_blocks)
         d = work.load()
-        if redo_ocr or not d.get('header'):
+        if not d.get('header'):
             work.update(status='шапка')
             d['header'] = read_header(work.pages[0], ocr_model)
             work.update(header=d['header'])

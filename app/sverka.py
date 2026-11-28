@@ -18,13 +18,16 @@ def _img64(path: Path, max_side: int = 1600) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallback_text: str = '') -> str:
+def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallback_text: str = '',
+         header: dict | None = None) -> str:
     fg, bg, line, muted, paper = (('#F5F4EE', '#262624', 'rgba(255,255,255,.12)', '#9C9A92', '#30302E') if dark
                                   else ('#141413', '#FAF9F5', 'rgba(0,0,0,.10)', '#73726C', '#FFFFFF'))
     def junk(b: dict) -> bool:  # крошечный блок, где модель ничего не прочла
         x1, y1, x2, y2 = b.get('bbox') or (0, 0, 1, 1)
         return b['text'].strip() in ('[неразборчиво]', '') and (x2 - x1) * (y2 - y1) < .01
-    blocks = [b for b in blocks if not junk(b)]
+    from core import clean_block_text
+    blocks = [{**b, 'text': clean_block_text(b['text'], header)} for b in blocks]
+    blocks = [b for b in blocks if b['text'] and not junk(b)]
     from lines import merge_overlapping
     blocks = sorted(merge_overlapping([b for b in blocks if b.get('bbox')]) + [b for b in blocks if not b.get('bbox')],
                     key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
