@@ -25,6 +25,9 @@ def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallbac
         x1, y1, x2, y2 = b.get('bbox') or (0, 0, 1, 1)
         return b['text'].strip() in ('[неразборчиво]', '') and (x2 - x1) * (y2 - y1) < .01
     blocks = [b for b in blocks if not junk(b)]
+    from lines import merge_overlapping
+    blocks = sorted(merge_overlapping([b for b in blocks if b.get('bbox')]) + [b for b in blocks if not b.get('bbox')],
+                    key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
     data = json.dumps(blocks or [{'bbox': None, 'text': t} for t in fallback_text.split('\n') if t.strip()],
                       ensure_ascii=False)
     note = '' if blocks else ('<div class="note">Для этой работы нет координат строк — переобработайте её, '

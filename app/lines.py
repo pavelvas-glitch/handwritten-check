@@ -107,3 +107,45 @@ def numbered(image: Image.Image, boxes: list[list[int]]) -> Image.Image:
         dr.rectangle([tx, y1, tx + size * 1.5, y1 + size * 1.15], fill=(230, 40, 40))
         dr.text((tx + 2, y1), str(k), fill='white', font=font)
     return im
+
+
+def _overlap(a, b, min_frac: float) -> bool:
+    """Рамки пересекаются заметно: площадь пересечения >= min_frac от меньшей рамки."""
+    ix = min(a[2], b[2]) - max(a[0], b[0])
+    iy = min(a[3], b[3]) - max(a[1], b[1])
+    if ix <= 0 or iy <= 0:
+        return False
+    small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return ix * iy >= min_frac * max(small, 1e-12)
+
+
+def merge_overlapping(items: list[dict], min_frac: float = .25, key: str = 'bbox') -> list[dict]:
+    """Сливает пересекающиеся и вложенные рамки в одну общую, пока есть что сливать.
+    Тексты (если есть): вложенный блок поглощается внешним, у пересекающихся — склеиваются сверху вниз."""
+    items = [dict(it) for it in items]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i][key], items[j][key]
+                if not _overlap(a, b, min_frac):
+                    continue
+                union = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                merged = {**items[i], key: union}
+                if 'text' in items[i] or 'text' in items[j]:
+                    area = lambda r: (r[2] - r[0]) * (r[3] - r[1])
+                    ta, tb = items[i].get('text', ''), items[j].get('text', '')
+                    if _overlap(a, b, .9):  # одна рамка почти целиком в другой — текст внешней
+                        merged['text'] = ta if area(a) >= area(b) else tb
+                    else:
+                        first, second = (ta, tb) if a[1] <= b[1] else (tb, ta)
+                        merged['text'] = first if second.strip() in first else (second if first.strip() in second
+                                                                                else first + '\n' + second)
+                items[i] = merged
+                items.pop(j)
+                changed = True
+                break
+            if changed:
+                break
+    return items

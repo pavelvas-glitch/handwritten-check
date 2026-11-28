@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from lines import paper_mask
+from lines import merge_overlapping, paper_mask
 
 WEIGHTS = Path(__file__).resolve().parent / 'models' / 'doclayout_best.pt'
 PAD = 20  # поля вырезки, px (выбрано в 03-opencv-padding-20px)
@@ -113,6 +113,7 @@ def detect(original: Image.Image, ink_img: Image.Image) -> list[dict]:
                                     min(r, x + int(xx.max()) + 6), min(b, y + int(bottom) + 5)],
                            'source': 'OpenCV', 'label': 'handwritten'})
 
+    blocks = merge_overlapping(blocks)  # вложенные и пересекающиеся рамки — в одну
     # порядок чтения: строки по вертикальному перекрытию, внутри строки — слева направо
     blocks.sort(key=lambda bl: (bl['bbox'][1] + bl['bbox'][3]) / 2)
     lines: list[list[dict]] = []
