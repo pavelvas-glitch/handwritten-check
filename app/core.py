@@ -29,8 +29,9 @@ PROJECTS = APP_DIR / 'projects'
 LOCK = threading.RLock()  # work.json пишут и интерфейс, и фоновая очередь
 IMAGE_EXT = {'.jpg', '.jpeg', '.png', '.heic', '.webp'}
 
-OCR_MODEL = 'qwen/qwen3-vl-235b-a22b-instruct'
-GRADE_MODEL = 'qwen/qwen3-vl-235b-a22b-instruct'
+# раньше: qwen/qwen3-vl-235b-a22b-instruct
+OCR_MODEL = 'qwen/qwen3.5-397b-a17b'
+GRADE_MODEL = 'qwen/qwen3.5-397b-a17b'
 
 OCR_PROMPT = """Дословно перепиши всё рукописное содержание этой страницы контрольной сверху вниз, в порядке чтения. Сохрани порядок и переносы строк, исходный вид выражений, числители и знаменатели, индексы, степени, знаки и ошибки автора. Формулы записывай в LaTeX внутри $...$. Не решай задачу, не исправляй, не упрощай (например, 0/1 оставь дробью), не продолжай мысль и не додумывай. Зачёркнутое перепиши, если читается, и пометь как ~~зачёркнуто~~. Где прочитать невозможно, поставь [неразборчиво]. Печатное условие задания не переписывай. Верни только транскрипцию, без вступления и комментариев."""
 
@@ -282,9 +283,11 @@ def preprocess(work: Work) -> None:
 
 # ---------- OpenRouter ----------
 
-def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3) -> str:
+def chat(model: str, content: list, max_tokens: int = 3000, retries: int = 3, reasoning: str = 'off') -> str:
+    """reasoning: 'off' — без рассуждений (дословный OCR), 'low'/'medium' — для оценивания у моделей с рассуждением."""
     payload = {'model': model, 'temperature': 0, 'max_tokens': max_tokens,
-               'messages': [{'role': 'user', 'content': content}]}
+               'messages': [{'role': 'user', 'content': content}],
+               'reasoning': {'enabled': False} if reasoning == 'off' else {'effort': reasoning}}
     req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions',
                                  json.dumps(payload).encode(),
                                  {'Authorization': 'Bearer ' + api_key(),
@@ -449,25 +452,58 @@ GRADE_V_PROMPT = """Ты помогаешь преподавателю пров�
 {{"student": {{"name": "<ФИО>", "group": "<группа>"}}, "variant": <номер варианта>, "scores": [{{"points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
 
 
-def variants_text(variants: list[dict]) -> str:
+def criteria_for(v: dict, meta: dict | None = None) -> list[dict]:
+    """Общие критерии проверки (если заданы) действуют для всех вариантов, иначе — критерии варианта."""
+    common = (meta or {}).get('common_criteria') or []
+    return common or v.get('criteria', [])
+
+
+def variants_text(variants: list[dict], meta: dict | None = None) -> str:
     out = []
     for k, v in enumerate(variants, 1):
         crit = '\n'.join(f"  {j}. {c['name']} — максимум {c['max']:g}. {c.get('description', '')}"
-                         for j, c in enumerate(v['criteria'], 1))
+                         for j, c in enumerate(criteria_for(v, meta), 1))
         out.append(f"## Вариант {k}: {v['title']}\nУсловие: {v['condition']}\nЭталон:\n{v['reference']}\nКритерии:\n{crit}")
     return '\n\n'.join(out)
 
 
-def grade_variants(transcript: str, meta: dict, model: str) -> dict:
+def _tokens(t: str) -> list[str]:
+    t = re.sub(r'\\(left|right|dfrac|frac|mathrm|text|to|infty)\b', ' ', t.lower())
+    return re.findall(r'[а-яё]+|[0-9a-z+\-*/^=<>]+', t)
+
+
+def match_variant(condition: str, variants: list[dict]) -> int:
+    """Номер варианта (с 1) по условию из шапки или 0, если уверенного совпадения нет.
+    Сравниваются только отличительные части: слова, общие для нескольких условий, отбрасываются."""
+    import difflib
+    from collections import Counter
+    vt = [_tokens(v['condition']) for v in variants]
+    common = {w for w, n in Counter(w for t in vt for w in set(t)).items() if n >= 2}
+    key = lambda toks: ''.join(w for w in toks if w not in common)
+    c = key(_tokens(condition))
+    if len(c) < 4:
+        return 0
+    scores = [difflib.SequenceMatcher(None, c, key(t)).ratio() for t in vt]
+    best = max(range(len(scores)), key=scores.__getitem__)
+    second = sorted(scores)[-2] if len(scores) > 1 else 0
+    return best + 1 if scores[best] >= .6 and scores[best] - second >= .15 else 0
+
+
+def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> dict:
     variants = meta['variants']
-    raw = chat(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(variants=variants_text(variants),
-                                                                     transcript=transcript)}])
+    if forced:
+        transcript = (f'[Вариант определён по условию в шапке: вариант {forced}. Оценивай строго по критериям '
+                      f'варианта {forced}.]\n\n' + transcript)
+    raw = chat(model, [{'type': 'text', 'text': GRADE_V_PROMPT.format(variants=variants_text(variants, meta),
+                                                                     transcript=transcript)}],
+               max_tokens=8000, reasoning='low')
     match = re.search(r'\{.*\}', raw, re.S)
     data = parse_json(match.group(0) if match else raw)
     try:
         num = int(str(data.get('variant') or 0).strip().split()[0])
     except ValueError:
         num = 0
+    num = forced or num
     student = data.get('student') or {}
     base = {'student': (student.get('name') or '').strip(),
             'group': re.sub(r'\s*(МКР|КР|ДЗ)\s*\d+.*$', '', student.get('group') or '', flags=re.I).strip(),
@@ -477,7 +513,7 @@ def grade_variants(transcript: str, meta: dict, model: str) -> dict:
                 'summary': base['summary'] or 'Работа не подошла ни к одному варианту — проверьте вручную.'}
     got = data.get('scores') or []
     scores = []
-    for j, c in enumerate(variants[num - 1]['criteria']):  # критерии закреплены: имена и максимумы из варианта
+    for j, c in enumerate(criteria_for(variants[num - 1], meta)):  # критерии закреплены: имена и максимумы из варианта
         sc = got[j] if j < len(got) else {}
         mx = float(c['max'])
         pts = round(2 * max(0.0, min(float(sc.get('points') or 0), mx))) / 2
@@ -488,13 +524,13 @@ def grade_variants(transcript: str, meta: dict, model: str) -> dict:
             'scores': scores}
 
 
-def grade(transcript: str, meta: dict, model: str = GRADE_MODEL) -> dict:
+def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str = '') -> dict:
     if meta.get('variants'):
-        return grade_variants(transcript, meta, model)
+        return grade_variants(transcript, meta, model, match_variant(condition, meta['variants']) if condition else 0)
     prompt = GRADE_PROMPT.format(reference=meta.get('reference') or '(не задано)',
                                  criteria=meta.get('criteria') or '(не заданы: оцени по эталону, 10 баллов)',
                                  transcript=transcript)
-    raw = chat(model, [{'type': 'text', 'text': prompt}])
+    raw = chat(model, [{'type': 'text', 'text': prompt}], max_tokens=8000, reasoning='low')
     match = re.search(r'\{.*\}', raw, re.S)
     data = parse_json(match.group(0) if match else raw)
     scores = []
@@ -546,7 +582,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
         h = d['header']
         head = (f"[Шапка работы, прочитана отдельно по фото: ФИО: {h.get('name') or '—'}; группа: {h.get('group') or '—'}; "
                 f"условие: {h.get('condition') or '—'}]\n\n")
-        result = grade(head + d['transcript'], meta, grade_model)
+        result = grade(head + d['transcript'], meta, grade_model, h.get('condition', ''))
         if h.get('name'):
             result['student'] = h['name']
         if h.get('group'):
@@ -617,7 +653,7 @@ def ask(question: str, history: list[dict], meta: dict, works: list[dict],
     if image and image.exists():
         content.append(image_part(image))
     messages.append({'role': 'user', 'content': content})
-    payload = {'model': model, 'temperature': .2, 'max_tokens': 2000, 'messages': messages}
+    payload = {'model': model, 'temperature': .2, 'max_tokens': 6000, 'messages': messages, 'reasoning': {'effort': 'low'}}
     req = urllib.request.Request('https://openrouter.ai/api/v1/chat/completions', json.dumps(payload).encode(),
                                  {'Authorization': 'Bearer ' + api_key(), 'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=180) as r:
@@ -759,9 +795,9 @@ def parse_criteria(text: str, model: str = GRADE_MODEL) -> list[dict]:
             for c in data.get('criteria', [])]
 
 
-SOLVE_PROMPT = """Ты преподаватель математического анализа. Реши задачу контрольной и составь эталон и критерии оценивания на 5 баллов.
+SOLVE_PROMPT = """Ты преподаватель математического анализа. Реши задачу контрольной и составь эталон и критерии оценивания на 10 баллов.
 Эталон — краткое полное решение, как ждут от студента первого курса; формулы в LaTeX внутри $...$.
-Критерии — 3–5 пунктов с баллами (сумма 5): ключевые шаги, обоснование, ответ.
+Критерии — 3–5 пунктов с баллами (сумма 10): ключевые шаги, обоснование, ответ.
 {context}
 Условие: {condition}
 
@@ -770,7 +806,7 @@ SOLVE_PROMPT = """Ты преподаватель математического
 
 def solve_variant(condition: str, context: str = '', model: str = GRADE_MODEL) -> dict:
     ctx = f'Материал лекции (используй определения и обозначения отсюда):\n{context[:6000]}\n' if context else ''
-    raw = chat(model, [{'type': 'text', 'text': SOLVE_PROMPT.format(condition=condition, context=ctx)}], max_tokens=2500)
+    raw = chat(model, [{'type': 'text', 'text': SOLVE_PROMPT.format(condition=condition, context=ctx)}], max_tokens=8000, reasoning='medium')
     return parse_json(re.search(r'\{.*\}', raw, re.S).group(0))
 
 

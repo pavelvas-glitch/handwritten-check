@@ -129,6 +129,7 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
 
 /* ---- варианты ---- */
 .crit-chip { display: grid; grid-template-columns: 2rem 1fr; padding: .35rem 0; border-bottom: 1px solid var(--line); font-size: .86rem; }
+.st-key-common_crit { border-bottom: 1px solid var(--line); padding-bottom: 1rem; margin-bottom: .6rem; }
 .crit-chip b { color: var(--accent); font-variant-numeric: tabular-nums; }
 .plaque { display:flex; gap: .7rem; flex-wrap: wrap; align-items:center; font-size: .85rem; color: var(--muted); margin: -.2rem 0 .7rem; }
 .plaque b { color: inherit; font-weight: 600; }
@@ -393,13 +394,6 @@ if section == 'Задание':
         project.save({**meta, 'variants': variants})
         st.toast(f'Найдено условий: {len(found)}')
         st.rerun()
-    lecture = t3.file_uploader('PDF лекции — ИИ решает задачи в её обозначениях', type=['pdf'], key='lecture',
-                               help='PDF лекции: ИИ будет решать задачи в её обозначениях')
-    if lecture is not None and meta.get('lecture_name') != lecture.name:
-        meta.update(lecture_text=core.file_to_text(lecture.name, lecture.getvalue()), lecture_name=lecture.name)
-        project.save(meta)
-    if meta.get('lecture_name'):
-        t3.caption(f"Лекция: {meta['lecture_name']}")
 
     if not variants:
         st.info('Добавьте варианты вручную или найдите их по обработанным работам. '
@@ -411,8 +405,42 @@ if section == 'Задание':
             project.save({**meta, 'reference': reference, 'criteria': criteria})
             st.toast('Сохранено')
 
+    common = meta.get('common_criteria') or []
+    if variants:
+        with st.container(key='common_crit'):
+            st.markdown('#### Критерии для всех вариантов')
+            st.markdown('<div class="muted">Если заполнить, эти пункты действуют для всех вариантов сразу, а критерии внутри '
+                        'вариантов не используются. Оставьте пустым, чтобы у каждого варианта были свои.</div>',
+                        unsafe_allow_html=True)
+            g1, g2 = st.columns([1.15, 1], gap='large')
+            common_txt = g1.text_area('Общие критерии', core.criteria_to_text(common), height=170, key='common_txt',
+                                      label_visibility='collapsed',
+                                      placeholder='Верная постановка / определение — 2 б.\nКлючевые преобразования — 4 б.\n'
+                                                  'Обоснование шагов — 2 б.\nВерный ответ — 2 б.')
+            with g2:
+                if common:
+                    for c in common:
+                        st.markdown(f'<div class="crit-chip"><b>{fmt(c["max"])}</b><span>{escape(plain(c["name"]))}</span></div>',
+                                    unsafe_allow_html=True)
+                    st.markdown(f'<div class="muted" style="margin-top:.4rem">Итого {fmt(sum(c["max"] for c in common))} б.</div>',
+                                unsafe_allow_html=True)
+                b1_, b2_ = st.columns(2)
+                if b1_.button('Применить ко всем', type='primary', width='stretch', key='common_save'):
+                    try:
+                        project.save({**meta, 'common_criteria': core.parse_criteria(common_txt, grade_model) if common_txt.strip() else []})
+                        st.session_state.pop('common_txt', None)
+                        st.toast('Сохранено. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
+                        st.rerun()
+                    except Exception as exc:  # noqa: BLE001
+                        st.error(f'Не удалось разобрать критерии: {exc}')
+                if common and b2_.button('Убрать общие', width='stretch', key='common_clear'):
+                    project.save({**meta, 'common_criteria': []})
+                    st.session_state.pop('common_txt', None)
+                    st.rerun()
+        st.markdown('#### Варианты')
+
     for k, v in enumerate(variants):
-        total_max = sum(c['max'] for c in v.get('criteria', []))
+        total_max = sum(c['max'] for c in core.criteria_for(v, meta))
         n_works = sum(1 for d in datas if d.get('variant_no') == k + 1)
         label = f"**Вариант {k + 1}** · {v['title']} · {total_max:g} б." + (f" · {plural(n_works, 'работа', 'работы', 'работ')}" if n_works else '')
         with st.expander(label, expanded=not v.get('reference')):
@@ -449,7 +477,10 @@ if section == 'Задание':
                         st.markdown('<div class="muted">Так эталон увидит проверяющий</div>', unsafe_allow_html=True)
                         st.markdown(ref.replace('\n', '  \n'))
             with c2:
-                crit_txt = st.text_area('Критерии — по строке на пункт: «что — баллы — что засчитывать»',
+                if common:
+                    st.markdown('<div class="muted" style="margin-bottom:.4rem">Сейчас действуют общие критерии для всех '
+                                'вариантов (сверху). Свои критерии варианта ниже не используются.</div>', unsafe_allow_html=True)
+                crit_txt = st.text_area('Критерии варианта — по строке на пункт: «что — баллы — что засчитывать»',
                                         core.criteria_to_text(v.get('criteria', [])), key=f'vk{k}', height=220,
                                         placeholder='Переход к пределу — 2 б. — записано a = ½(a + 81/a)\n'
                                                     'Отбор корня — 1 б. — объяснено, почему не −9\nОтвет 9 — 2 б.')
@@ -751,7 +782,7 @@ elif section == 'Проверка':
         with st.expander(f"Эталон · вариант {d['variant']}", expanded=False):
             st.markdown(f"**Условие.** {variant['condition']}")
             st.markdown(variant['reference'].replace('\n', '  \n'))
-            st.markdown('**Критерии:** ' + '; '.join(f"{c['name']} — {c['max']:g}" for c in variant['criteria']))
+            st.markdown('**Критерии:** ' + '; '.join(f"{c['name']} — {fmt(c['max'])}" for c in core.criteria_for(variant, meta)))
 
     if mode == 'Сверка':
         page_blocks = (d.get('page_blocks') or [])
