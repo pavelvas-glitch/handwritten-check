@@ -13,27 +13,30 @@ import core
 import export
 import sverka
 
-st.set_page_config(page_title='Проверка контрольных', page_icon='✎', layout='wide')
+st.set_page_config(page_title='Проверка контрольных', layout='wide')
 
 st.markdown("""
 <style>
-:root { --muted: rgba(128,128,128,1); --line: rgba(128,128,128,.22); --soft: rgba(128,128,128,.10);
-        --hover: rgba(128,128,128,.14); --accent: #C96442; }
+:root { --muted: rgba(128,128,128,.95); --faint: rgba(128,128,128,.7); --line: rgba(128,128,128,.2);
+        --soft: rgba(128,128,128,.08); --hover: rgba(128,128,128,.12); --accent: #C96442;
+        --ok: #4E9A45; --warn: #C08420; --err: #D0583F; --run: #5B8DEF; }
 header[data-testid="stHeader"] { background: transparent; }
-.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1440px; }
+.block-container { padding-top: 1.8rem; padding-bottom: 4rem; max-width: 1360px; }
 h1, h2, h3, h4 { font-family: ui-serif, Georgia, "Times New Roman", serif !important; font-weight: 500 !important; letter-spacing: -.01em; }
-h1 { font-size: 1.9rem !important; padding-bottom: 0 !important; }
+h1 { font-size: 1.85rem !important; padding-bottom: 0 !important; }
+h4 { font-size: 1.05rem !important; }
+.num, .w-score, .score-big, .kpi .v { font-variant-numeric: tabular-nums; }
 
 /* ---- сайдбар ---- */
 section[data-testid="stSidebar"] { border-right: 1px solid var(--line); }
 section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] { height: 2.2rem; padding: .4rem .6rem 0; }
 section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding-top: 0; }
-.brand { font-family: ui-serif, Georgia, serif; font-size: 1.15rem; margin: 0 0 .9rem .55rem; }
-.side-title { font-size: .7rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 1.1rem 0 .25rem .6rem; }
+.brand { font-family: ui-serif, Georgia, serif; font-size: 1.1rem; margin: 0 0 1rem .6rem; }
+.side-title { font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); margin: 1.2rem 0 .3rem .6rem; }
 section[data-testid="stSidebar"] [class*="st-key-proj"] button,
 section[data-testid="stSidebar"] .st-key-new_project button {
   justify-content: flex-start !important; border: none !important; background: transparent !important;
-  padding: .42rem .6rem !important; min-height: 0 !important; width: 100%; border-radius: .5rem !important; box-shadow: none !important; }
+  padding: .4rem .6rem !important; min-height: 0 !important; width: 100%; border-radius: .45rem !important; box-shadow: none !important; }
 section[data-testid="stSidebar"] [class*="st-key-proj"] button > div,
 section[data-testid="stSidebar"] .st-key-new_project button > div { justify-content: flex-start; width: 100%; }
 section[data-testid="stSidebar"] [class*="st-key-proj"] button p,
@@ -42,105 +45,123 @@ section[data-testid="stSidebar"] [class*="st-key-proj"] button:hover,
 section[data-testid="stSidebar"] .st-key-new_project button:hover { background: var(--hover) !important; }
 section[data-testid="stSidebar"] [class*="st-key-projactive"] button { background: var(--soft) !important; }
 section[data-testid="stSidebar"] [class*="st-key-projactive"] button p { font-weight: 600; }
-section[data-testid="stSidebar"] .st-key-new_project button p { color: var(--accent); font-weight: 500; }
+section[data-testid="stSidebar"] .st-key-new_project button p { color: var(--accent); }
+section[data-testid="stSidebar"] [data-testid="stExpander"] details { border: none; }
+section[data-testid="stSidebar"] [data-testid="stExpander"] summary { padding-left: .6rem; }
+section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-size: .86rem; color: var(--muted); }
 
 /* ---- общее ---- */
 .muted { color: var(--muted); font-size: .88rem; }
-.subtitle { color: var(--muted); font-size: .92rem; margin: -.2rem 0 .5rem; }
-.pill { display:inline-block; padding: .12rem .6rem; border-radius: 999px; font-size: .76rem; font-weight: 500;
-        background: var(--soft); border: 1px solid var(--line); white-space: nowrap; }
-.pill.ok   { background: rgba(76,150,70,.14);  border-color: rgba(76,150,70,.35);  color: #4E9A45; }
-.pill.warn { background: rgba(214,150,40,.14); border-color: rgba(214,150,40,.40); color: #C08420; }
-.pill.run { background: rgba(80,130,220,.13); border-color: rgba(80,130,220,.35); color: #5B8DEF; }
-.pill.err  { background: rgba(200,70,50,.13);  border-color: rgba(200,70,50,.35);  color: #D0583F; }
-.progress { height: 4px; background: var(--soft); border-radius: 4px; overflow: hidden; margin: 0 0 .6rem; max-width: 320px; }
+.subtitle { color: var(--muted); font-size: .9rem; margin: -.2rem 0 .5rem; }
+.st { display: inline-flex; align-items: center; gap: .4rem; font-size: .82rem; color: var(--muted); white-space: nowrap; }
+.st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.st.ok::before { background: var(--ok); } .st.ok { color: var(--ok); }
+.st.warn::before { background: var(--warn); } .st.warn { color: var(--warn); }
+.st.err::before { background: var(--err); } .st.err { color: var(--err); }
+.st.run::before { background: var(--run); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.flag { font-size: .76rem; color: var(--warn); margin-left: .5rem; font-weight: 500; white-space: nowrap; }
+.changed { font-size: .76rem; color: var(--run); margin-left: .5rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.progress { height: 3px; background: var(--soft); border-radius: 3px; overflow: hidden; margin: 0 0 .6rem; max-width: 280px; }
+.progress > div { height: 100%; background: var(--accent); }
 .st-key-sections { display: flex; justify-content: flex-end; }
 .st-key-sections > div { width: auto; margin-left: auto; padding-bottom: .9rem; }
 .st-key-photo img { max-width: none !important; }
 [data-testid="stChatMessage"] { background: transparent; padding: .4rem .2rem; }
-[class*="st-key-thumb_"] img { border-radius: .35rem; border: 1px solid var(--line); }
-.merge-bar { background: rgba(201,100,66,.10); border: 1px solid rgba(201,100,66,.35); border-radius: .7rem; padding: .7rem 1rem; }
-.kbd { display:inline-block; font-size:.72rem; padding:0 .35rem; border:1px solid var(--line); border-bottom-width:2px; border-radius:.3rem; color: var(--muted); }
+[class*="st-key-thumb_"] img { border-radius: .3rem; border: 1px solid var(--line); }
+.merge-bar { border-left: 2px solid var(--accent); padding: .3rem 0 .3rem .9rem; margin: .4rem 0 .8rem; font-size: .9rem; }
+.hint-box { border-left: 2px solid var(--warn); padding: .2rem 0 .2rem .9rem; margin: .4rem 0 .8rem; font-size: .9rem; }
+.kbd { display:inline-block; font-size:.7rem; padding:0 .35rem; border:1px solid var(--line); border-bottom-width:2px; border-radius:.3rem; color: var(--muted); }
 [class*="st-key-sug_"] button { border-radius: 999px; font-size: .85rem; }
-.progress > div { height: 100%; background: var(--accent); border-radius: 4px; }
 
 /* ---- список работ ---- */
-[class*="st-key-row_"] { position: relative; border-bottom: 1px solid var(--line); }
+[class*="st-key-row_"] { position: relative; border-bottom: 1px solid var(--line); gap: 0 !important; }
 [class*="st-key-row_"]:hover { background: var(--soft); }
-[class*="st-key-row_"] > div { gap: 0 !important; }
+[data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-row_"]) { gap: 0 !important; }
+[class*="st-key-row_"] [data-testid="stElementContainer"] { margin: 0 !important; }
+[class*="st-key-row_"] [data-testid="stMarkdownContainer"] { margin: 0 !important; }
 [class*="st-key-row_"] [data-testid="stMarkdownContainer"] p { margin: 0; }
-.w-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 150px 76px 84px; align-items: center;
-         column-gap: 14px; padding: 10px 8px; min-height: 60px; }
-[class*="st-key-open_"] { position: absolute !important; top: 0 !important; left: 0 !important;
-  width: 100% !important; height: 100% !important; max-width: none !important; z-index: 3; margin: 0 !important; }
+.w-row, .list-head { display: grid; grid-template-columns: 32px minmax(0, 1fr) 72px 132px 72px 76px; align-items: center; column-gap: 16px; }
+.w-row { padding: 11px 10px; min-height: 58px; }
+.w-row.merge { grid-template-columns: minmax(0, 1fr) 72px 132px 72px; padding: 6px 0; }
+.list-head { padding: 0 10px .45rem; color: var(--faint); font-size: .68rem; text-transform: uppercase; letter-spacing: .07em;
+             border-bottom: 1px solid var(--line); margin-top: .6rem; }
+.list-head span:nth-child(3), .w-var { text-align: center; }
+.list-head span:nth-child(5), .w-score { text-align: right; }
+[class*="st-key-open_"] { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+  max-width: none !important; z-index: 3; margin: 0 !important; }
 [class*="st-key-open_"] > div, [class*="st-key-open_"] button { width: 100% !important; height: 100% !important; }
 [class*="st-key-open_"] button { opacity: 0; cursor: pointer; }
-.open-hint { text-align: right; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.open-hint { text-align: right; color: var(--faint); font-size: .84rem; white-space: nowrap; }
 [class*="st-key-row_"]:hover .open-hint { color: var(--accent); }
-.w-row.merge { grid-template-columns: minmax(0, 1fr) 64px 150px 76px; padding: 6px 0; }
 .w-main { min-width: 0; }
-.w-name { font-weight: 550; font-size: .95rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-sub { color: var(--muted); font-size: .78rem; line-height: 1.3; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.w-err { color: #D0583F; }
-.w-var { font-size: .8rem; color: var(--muted); text-align: center; white-space: nowrap; }
-.w-var.none { opacity: .45; }
-.w-score { font-family: ui-serif, Georgia, serif; font-size: 1.15rem; text-align: right; white-space: nowrap; }
-.w-score small { color: var(--muted); font-size: .8rem; }
-.avatar { width: 34px; height: 34px; border-radius: 50%; display:flex; align-items:center; justify-content:center;
-          background: rgba(201,100,66,.16); color: var(--accent); font-weight: 600; font-size: .78rem; }
-.list-head { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 150px 76px 84px; column-gap: 14px; padding: 0 8px .4rem;
-             color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line); }
-.list-head span:nth-child(3) { text-align: center; } .list-head span:nth-child(5) { text-align: right; }
+.w-name { font-weight: 550; font-size: .94rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-sub { color: var(--muted); font-size: .78rem; line-height: 1.3; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-err { color: var(--err); }
+.w-var { font-size: .82rem; color: var(--muted); white-space: nowrap; }
+.w-score { font-size: .98rem; font-weight: 550; white-space: nowrap; }
+.w-score small { color: var(--faint); font-size: .8rem; font-weight: 400; }
+.avatar { width: 32px; height: 32px; border-radius: 50%; display:flex; align-items:center; justify-content:center;
+          background: var(--soft); border: 1px solid var(--line); color: var(--muted); font-weight: 600; font-size: .72rem; letter-spacing: .02em; }
 
 /* ---- экран проверки ---- */
-.score-big { font-family: ui-serif, Georgia, serif; font-size: 2.2rem; line-height: 1; text-align: right; }
-.score-big small { font-size: 1rem; color: var(--muted); }
-.crit-title { font-weight: 600; font-size: .93rem; line-height: 1.3; }
-.crit-comment { opacity: .85; font-size: .86rem; margin-top: .2rem; line-height: 1.4; }
+.st-key-review_head { border-bottom: 1px solid var(--line); padding-bottom: .4rem; margin-bottom: .6rem; }
+.score-big { font-size: 2rem; font-weight: 600; line-height: 1; text-align: right; }
+.score-big small { font-size: .95rem; font-weight: 400; color: var(--faint); }
+[class*="st-key-crit_"] { border-bottom: 1px solid var(--line); padding: .55rem 0 .7rem; }
+.crit-comment { opacity: .85; font-size: .86rem; margin-top: .1rem; line-height: 1.45; }
 .crit-quote { color: var(--muted); font-size: .8rem; border-left: 2px solid var(--line); padding-left: .55rem; margin-top: .4rem; }
-.summary { background: var(--soft); border-radius: .6rem; padding: .7rem .9rem; font-size: .88rem; margin-top: .4rem; }
-[class*="st-key-score_box"] input { font-family: ui-serif, Georgia, serif; font-size: 1.05rem; }
+.summary { color: var(--muted); font-size: .88rem; margin-top: .8rem; line-height: 1.45; }
+[class*="st-key-score_box"] input { font-variant-numeric: tabular-nums; font-weight: 600; }
 
 /* ---- расшифровка ---- */
-.ln { color: var(--muted); font-size: .75rem; text-align: right; padding-top: .25rem; font-variant-numeric: tabular-nums; }
-.st-key-tr_preview [data-testid="stHorizontalBlock"] { border-bottom: 1px dashed var(--line); padding: .1rem 0; }
-.st-key-tr_preview [data-testid="stMarkdownContainer"] p { margin-bottom: .1rem; }
 .st-key-tredit textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: .85rem !important; }
-
 .st-key-tr_paper { background: #FFFFFF; color: #1F1E1D; border-radius: .4rem; padding: 1.6rem 2rem;
   box-shadow: 0 1px 3px rgba(0,0,0,.18); border: 1px solid var(--line); }
 .st-key-tr_paper p { font-family: "Latin Modern Roman", "CMU Serif", Georgia, serif; font-size: 1.02rem; line-height: 1.75; color: #1F1E1D; }
 .st-key-tr_paper .katex { font-size: 1.08em; color: #1F1E1D; }
 
 /* ---- варианты ---- */
-.crit-chip { border: 1px solid var(--line); border-radius: .5rem; padding: .35rem .6rem; margin-bottom: .3rem; font-size: .86rem; }
-.crit-chip b { display:inline-block; min-width: 1.6rem; color: var(--accent); font-family: ui-serif, Georgia, serif; }
-.plaque { display:flex; gap: 1.1rem; flex-wrap: wrap; align-items:center; font-size: .86rem; color: var(--muted); margin: -.2rem 0 .6rem; }
+.crit-chip { display: grid; grid-template-columns: 2rem 1fr; padding: .35rem 0; border-bottom: 1px solid var(--line); font-size: .86rem; }
+.crit-chip b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.plaque { display:flex; gap: .7rem; flex-wrap: wrap; align-items:center; font-size: .85rem; color: var(--muted); margin: -.2rem 0 .7rem; }
 .plaque b { color: inherit; font-weight: 600; }
-.changed { font-size: .74rem; padding: .05rem .45rem; border-radius: 999px; background: rgba(80,130,220,.13); color: #5B8DEF; white-space: nowrap; }
 
 /* ---- итоги ---- */
-.kpi { border: 1px solid var(--line); border-radius: .7rem; padding: .8rem 1rem; }
-.kpi .v { font-family: ui-serif, Georgia, serif; font-size: 1.7rem; }
-.kpi .l { color: var(--muted); font-size: .8rem; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 1.2rem; }
+.kpi { padding: .9rem 1rem .8rem; }
+.kpi + .kpi { border-left: 1px solid var(--line); }
+.kpi .v { font-size: 1.6rem; font-weight: 600; line-height: 1.1; }
+.kpi .l { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
 </style>
 """, unsafe_allow_html=True)
 
 
 # ---------- помощники ----------
 
+def fmt(x: float) -> str:
+    """Число по-русски: 4,5 вместо 4.5."""
+    return f'{x:g}'.replace('.', ',')
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    n10, n100 = n % 10, n % 100
+    word = one if n10 == 1 and n100 != 11 else few if 2 <= n10 <= 4 and not 12 <= n100 <= 14 else many
+    return f'{n} {word}'
+
+
 def pill(d: dict) -> str:
     if d.get('confirmed'):
-        return '<span class="pill ok">Подтверждена</span>'
+        return '<span class="st ok">Подтверждена</span>'
     if d['status'] == 'готов черновик':
         if any(s.get('doubt') for s in d['scores']):
-            return '<span class="pill warn">Есть спорное</span>'
-        return '<span class="pill">Черновик</span>'
+            return '<span class="st warn">Есть спорное</span>'
+        return '<span class="st">Черновик</span>'
     if d['status'] == 'ошибка':
-        return '<span class="pill err">Ошибка</span>'
-    if d['status'] not in ('загружена',):
-        return f'<span class="pill run">⏳ {escape(d["status"].capitalize())}</span>'
-    return f'<span class="pill">{escape(d["status"].capitalize())}</span>'
+        return '<span class="st err">Ошибка</span>'
+    if d['status'] == 'загружена':
+        return '<span class="st">Не обработана</span>'
+    return f'<span class="st run">{escape(d["status"].capitalize())}</span>'
 
 
 def status_text(d: dict) -> str:
@@ -210,9 +231,9 @@ def transcript_pane(d: dict, tkey: str, wid: str) -> bool:
     n_bad = text.count(UNREADABLE)
     info = []
     if n_bad:
-        info.append(f'<span class="pill warn">неразборчиво: {n_bad}</span>')
+        info.append(f'<span class="st warn">неразборчиво: {n_bad}</span>')
     if text != original:
-        info.append('<span class="pill ok">исправлено вручную</span>')
+        info.append('<span class="st ok">исправлено вручную</span>')
 
     c0, c1, c2 = st.columns([1.6, 1.3, 2.1], vertical_alignment='center')
     c0.markdown(' '.join(info) or '&nbsp;', unsafe_allow_html=True)
@@ -243,12 +264,12 @@ def chat_ui(history: list, save, works: list[dict], key: str, height: int,
             for k, q in enumerate(suggestions):
                 st.button(q, key=f'sug_{key}_{k}', on_click=lambda q=q: st.session_state.update({f'ask_{key}': q}))
         for m in history:
-            with st.chat_message(m['role'], avatar='🧑‍🏫' if m['role'] == 'user' else '✨'):
+            with st.chat_message(m['role'], avatar=None):
                 st.markdown(m['content'])
         if pending:
-            with st.chat_message('user', avatar='🧑‍🏫'):
+            with st.chat_message('user'):
                 st.markdown(pending)
-            with st.chat_message('assistant', avatar='✨'):
+            with st.chat_message('assistant'):
                 with st.spinner('Думаю…'):
                     try:
                         answer = core.ask(pending, history, meta, works, image, grade_model)
@@ -269,8 +290,8 @@ def chat_ui(history: list, save, works: list[dict], key: str, height: int,
 
 # ---------- сайдбар ----------
 with st.sidebar:
-    st.markdown('<div class="brand">✎ Проверка работ</div>', unsafe_allow_html=True)
-    if st.button('＋  Новая проверка', key='new_project', width='stretch'):
+    st.markdown('<div class="brand">Проверка работ</div>', unsafe_allow_html=True)
+    if st.button('+ Новая проверка', key='new_project', width='stretch'):
         st.session_state.project = None
         st.rerun()
     st.markdown('<div class="side-title">Проверки</div>', unsafe_allow_html=True)
@@ -286,7 +307,7 @@ with st.sidebar:
             st.rerun()
     st.write('')
     src = core.key_source()
-    with st.expander('🔑 Ключ API' + ('' if src else ' — не задан'), expanded=not src):
+    with st.expander('Ключ API' + ('' if src else ' — не задан'), expanded=not src):
         st.caption('Ключ OpenRouter для распознавания и оценки. '
                    + ('Сейчас используется ключ из интерфейса.' if src == 'interface'
                       else f'Сейчас ключ берётся из {Path(src).parent.name}/.env.' if src else 'Ключ ещё не задан.'))
@@ -330,7 +351,7 @@ n_conf = sum(d['confirmed'] for d in datas)
 hl, hr = st.columns([1.3, 2], vertical_alignment='bottom')
 with hl:
     st.title(meta['name'])
-    sub = f'{len(datas)} работ · подтверждено {n_conf}' if datas else 'Работ пока нет'
+    sub = f"{plural(len(datas), 'работа', 'работы', 'работ')} · подтверждено {n_conf}" if datas else 'Работ пока нет'
     bar = (f'<div class="progress"><div style="width:{100 * n_conf / len(datas):.0f}%"></div></div>' if datas else '')
     st.markdown(f'<div class="subtitle">{sub}</div>{bar}', unsafe_allow_html=True)
 with hr:
@@ -344,12 +365,12 @@ if section == 'Задание':
     st.markdown('<div class="subtitle">У каждого варианта своё условие, эталон и закреплённые критерии. '
                 'Все работы одного варианта оцениваются по одной шкале.</div>', unsafe_allow_html=True)
     t1, t2, t3, _ = st.columns([1.1, 1.9, 1.9, 2])
-    if t1.button('＋ Вариант', width='stretch'):
+    if t1.button('+ Вариант', width='stretch'):
         variants.append({'title': f'Вариант {len(variants) + 1}', 'condition': '', 'reference': '', 'criteria': []})
         project.save({**meta, 'variants': variants})
         st.rerun()
     texts = [d.get('transcript', '') for d in datas if d.get('transcript')]
-    if t2.button('✨ Найти варианты по работам', width='stretch', disabled=not texts,
+    if t2.button('Найти варианты по работам', width='stretch', disabled=not texts,
                  help='ИИ соберёт разные условия из шапок обработанных работ'):
         with st.spinner('Ищу разные условия в работах…'):
             found = core.detect_variants(texts, grade_model)
@@ -381,7 +402,7 @@ if section == 'Задание':
     for k, v in enumerate(variants):
         total_max = sum(c['max'] for c in v.get('criteria', []))
         n_works = sum(1 for d in datas if d.get('variant_no') == k + 1)
-        label = f"**Вариант {k + 1}** · {v['title']} · {total_max:g} б." + (f' · {n_works} работ' if n_works else '')
+        label = f"**Вариант {k + 1}** · {v['title']} · {total_max:g} б." + (f" · {plural(n_works, 'работа', 'работы', 'работ')}" if n_works else '')
         with st.expander(label, expanded=not v.get('reference')):
             c1, c2 = st.columns([1.15, 1], gap='large')
             with c1:
@@ -399,7 +420,7 @@ if section == 'Задание':
                     st.session_state.pop(f'vr{k}', None)
                     project.save({**meta, 'variants': variants})
                     st.rerun()
-                if u2.button('✨ Решить и составить критерии', key=f'vs{k}', disabled=not cond.strip(), width='stretch'):
+                if u2.button('Решить и составить критерии', key=f'vs{k}', disabled=not cond.strip(), width='stretch'):
                     with st.spinner('Решаю задачу…'):
                         sol = core.solve_variant(cond, meta.get('lecture_text', ''), grade_model)
                     v.update(condition=cond, reference=sol.get('reference', ''),
@@ -422,8 +443,10 @@ if section == 'Задание':
                                                     'Отбор корня — 1 б. — объяснено, почему не −9\nОтвет 9 — 2 б.')
                 st.markdown('<div class="muted" style="margin:.2rem 0 .3rem">Закреплённые пункты:</div>', unsafe_allow_html=True)
                 for c in v.get('criteria', []):
-                    st.markdown(f'<div class="crit-chip"><b>{c["max"]:g}</b> {escape(plain(c["name"]))}'
-                                f'<span class="muted"> {escape(plain(c.get("description", "")))}</span></div>', unsafe_allow_html=True)
+                    st.markdown(f'<div class="crit-chip"><b>{fmt(c["max"])}</b><span>{escape(plain(c["name"]))}'
+                                f'<span class="muted"> — {escape(plain(c.get("description", "")))}</span></span></div>'
+                                if c.get('description') else f'<div class="crit-chip"><b>{fmt(c["max"])}</b><span>{escape(plain(c["name"]))}</span></div>',
+                                unsafe_allow_html=True)
                 s1, s2 = st.columns([1.2, 1])
                 if s1.button('Сохранить вариант', type='primary', key=f'vsave{k}', width='stretch'):
                     try:
@@ -452,7 +475,7 @@ if section == 'Задание':
 
 # ---------- Работы ----------
 elif section == 'Работы':
-    with st.expander('＋  Добавить работы', expanded=not works_all):
+    with st.expander('Добавить работы', expanded=not works_all):
         a, b = st.columns(2, gap='large')
         with a:
             st.markdown('**Из папки**')
@@ -480,15 +503,18 @@ elif section == 'Работы':
     if works_all:
         todo = [w for w, d in zip(works_all, datas) if d['status'] in ('загружена', 'ошибка')]
         drafts = [w for w, d in zip(works_all, datas) if not d['confirmed'] and d['status'] == 'готов черновик']
-        f1, f2, b1, b2, b3 = st.columns([3.1, 1.8, 1.5, 1.2, 1.4], vertical_alignment='center')
-        flt = f1.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Готовые'], default='Все',
-                                   label_visibility='collapsed', key='flt') or 'Все'
-        query = f2.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed')
-        run_new = b1.button(f'Обработать новые · {len(todo)}', type='primary', disabled=not todo, width='stretch')
+        b1, b2, b3, _, bm = st.columns([1.7, 1.2, 1.5, 1.6, 1.6], vertical_alignment='center')
+        run_new = b1.button(f'Обработать новые ({len(todo)})', type='primary', disabled=not todo, width='stretch')
         regrade = b2.button('Переоценить', width='stretch', disabled=not drafts,
                             help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
         redo = b3.button('Распознать заново', width='stretch', disabled=not drafts,
                          help='Повторить OCR и оценку для неподтверждённых работ')
+        merge_mode = bm.toggle('Склеить страницы', key='merge_mode',
+                               help='Если одна работа снята на несколько фото: отметьте их и объедините')
+        f1, f2 = st.columns([1.35, 1], vertical_alignment='center')
+        flt = f1.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Подтверждённые'], default='Все',
+                                   label_visibility='collapsed', key='flt') or 'Все'
+        query = f2.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed')
         batch = todo if run_new else drafts if (regrade or redo) else []
         if batch:
             if not (meta.get('criteria') or meta.get('reference')):
@@ -500,15 +526,12 @@ elif section == 'Работы':
                 st.toast(f'В очереди: {len(batch)}. Можно уже проверять готовые работы.')
                 st.rerun()
 
-        merge_mode = st.toggle('Склеить страницы', key='merge_mode',
-                               help='Если одна работа снята на несколько фото: отметьте их и объедините')
-
         # подсказка: обработанные фото без ФИО — вероятно, продолжение предыдущей работы
         by_time = sorted(zip(works_all, datas), key=lambda x: x[1].get('name', ''))
         orphans = [(k, w, d) for k, (w, d) in enumerate(by_time)
                    if k > 0 and d['status'] == 'готов черновик' and not d.get('student') and not d['confirmed']]
         if orphans and not merge_mode:
-            with st.container(border=True):
+            with st.container(key='orphans'):
                 st.markdown(f'**Похоже на вторые страницы: {len(orphans)}.** На этих фото не нашлось ФИО. '
                             'Если это продолжение работы, снятой перед ними, их можно присоединить.')
                 for k, w, d in orphans[:6]:
@@ -530,7 +553,7 @@ elif section == 'Работы':
                 return False
             if flt == 'Спорные' and (d['confirmed'] or not any(s.get('doubt') for s in d['scores'])):
                 return False
-            if flt == 'Готовые' and not d['confirmed']:
+            if flt == 'Подтверждённые' and not d['confirmed']:
                 return False
             q = query.strip().lower()
             return not q or q in (d.get('student') or '').lower() or q in (d.get('group') or '').lower()
@@ -588,12 +611,13 @@ elif section == 'Работы':
                 with st.container(key=f'row_{w.path.name}'):
                     n_pages = len(w.pages)
                     ready_ = d['status'] == 'готов черновик'
-                    sub = ' · '.join(x for x in [d.get('group'), f'{n_pages} стр.' if n_pages > 1 else '', d['name']] if x)
+                    sub = ' · '.join(x for x in [d.get('group') or 'группа не распознана',
+                                                 f'{n_pages} стр.' if n_pages > 1 else ''] if x)
                     err = f'<div class="w-sub w-err">{escape(d["error"][:140])}</div>' if d.get('error') else ''
                     var = (f'<span class="w-var">вар. {escape(str(d["variant"]))}</span>' if d.get('variant')
                            else '<span class="w-var none">—</span>')
-                    score = f'{total(d)[0]:g}<small> / {total(d)[1]:g}</small>' if d['scores'] else ''
-                    info = (f'<div class="w-main"><div class="w-name">{escape(who(d))}</div>'
+                    score = f'{fmt(total(d)[0])}<small> / {fmt(total(d)[1])}</small>' if d['scores'] else ''
+                    info = (f'<div class="w-main" title="{escape(d["name"])}"><div class="w-name">{escape(who(d))}</div>'
                             f'<div class="w-sub">{escape(sub)}</div>{err}</div>{var}'
                             f'<div class="w-pill">{pill(d)}</div><div class="w-score">{score}</div>')
                     if merge_mode:
@@ -679,12 +703,12 @@ elif section == 'Проверка':
                   for k, s_ in enumerate(d['scores'])]
     got, mx = sum(x['points'] for x in new_scores), sum(x['max'] for x in new_scores)
 
-    with st.container(border=True):
+    with st.container(key='review_head'):
         h1, h2, h3, h4 = st.columns([2.6, 1.5, 1.1, 1.7], vertical_alignment='center')
         name = h1.text_input('ФИО', d.get('student', ''), key=f'name{wid}', placeholder='Не распознано')
         group = h2.text_input('Группа', d.get('group', ''), key=f'group{wid}', placeholder='Не распознана')
-        h3.markdown(f'<div class="score-big">{got:g}<small> / {mx:g}</small></div>'
-                    f'<div style="text-align:right;margin-top:.45rem">{pill(d)}</div>', unsafe_allow_html=True)
+        h3.markdown(f'<div class="score-big">{fmt(got)}<small> / {fmt(mx)}</small></div>'
+                    f'<div style="text-align:right;margin-top:.5rem">{pill(d)}</div>', unsafe_allow_html=True)
         with h4:
             confirm_btn = st.button('Снять подтверждение' if d['confirmed'] else 'Подтвердить и дальше →',
                                     key='confirm', type='secondary' if d['confirmed'] else 'primary', width='stretch',
@@ -775,15 +799,15 @@ elif section == 'Проверка':
                         st.warning('Работа не подошла ни к одному варианту. Проверьте условие в шапке '
                                    'или добавьте вариант в разделе «Задание».')
                     for k, s_ in enumerate(d['scores']):
-                        with st.container(border=True):
+                        with st.container(key=f'crit_{wid}_{k}'):
                             t, p_ = st.columns([4, 1.15])
-                            flag = '<span class="pill warn" style="margin-left:.4rem">сверить с фото</span>' if s_.get('doubt') else ''
+                            flag = '<span class="flag">сверить с фото</span>' if s_.get('doubt') else ''
                             cur = float(st.session_state.get(f'score_{wid}_{k}', s_['points']))
                             ai = s_.get('ai_points')
-                            changed = (f'<span class="changed" style="margin-left:.4rem">ИИ: {ai:g} → вы: {cur:g}</span>'
+                            changed = (f'<span class="changed">ИИ: {fmt(ai)} → вы: {fmt(cur)}</span>'
                                        if ai is not None and abs(ai - cur) > 1e-9 else '')
-                            t.markdown(f'**{s_["criterion"]}**')
-                            t.markdown(f'<div class="crit-title" style="margin-top:-.6rem">{flag}{changed}</div>'
+                            t.markdown(f'**{s_["criterion"]}**' + (' ' if flag or changed else ''))
+                            t.markdown(f'<div style="margin-top:-.7rem">{flag}{changed}</div>'
                                        f'<div class="crit-comment">{escape(s_["comment"])}</div>'
                                        + (f'<div class="crit-quote">{escape(s_["evidence"])}</div>' if s_.get('evidence') else ''),
                                        unsafe_allow_html=True)
@@ -808,7 +832,7 @@ elif section == 'Проверка':
                         except Exception as exc:  # noqa: BLE001
                             st.session_state[f'fberr{wid}'] = str(exc)
 
-                    r1.button('✨ Написать отзыв' if not st.session_state[fkey] else '✨ Переписать',
+                    r1.button('Написать отзыв' if not st.session_state[fkey] else 'Переписать отзыв',
                               on_click=gen_feedback, width='stretch')
                     if st.session_state.pop(f'fberr{wid}', None):
                         st.error('Не удалось написать отзыв')
@@ -819,7 +843,7 @@ elif section == 'Проверка':
                         with st.spinner('Собираю PDF…'):
                             st.session_state[f'pdf{wid}'] = export.to_pdf([(item, work.pages)], meta['name'])
                     if st.session_state.get(f'pdf{wid}'):
-                        st.download_button('⬇ Скачать PDF', st.session_state[f'pdf{wid}'],
+                        st.download_button('Скачать PDF', st.session_state[f'pdf{wid}'],
                                            f"{meta['name']} — {name or d['name']}.pdf", 'application/pdf', type='primary')
     transcript = st.session_state[tkey]
 
@@ -875,12 +899,14 @@ else:
     graded = [total(d)[0] for d in scored]
     maxes = [total(d)[1] for d in scored]
     doubts = sum(any(s.get('doubt') for s in d['scores']) for d in datas if not d['confirmed'])
+    n_groups = len({d.get("group") for d in datas if d.get("group")})
     kpis = [(f'{n_conf} из {len(datas)}', 'подтверждено'),
-            (f'{sum(graded) / len(graded):.1f}' if graded else '—', f'средний балл из {max(maxes):g}' if maxes else 'средний балл'),
-            (str(doubts), 'работ со спорными местами'),
-            (str(len({d.get("group") for d in datas if d.get("group")})), 'групп')]
-    for col, (v, l) in zip(st.columns(4), kpis):
-        col.markdown(f'<div class="kpi"><div class="v">{v}</div><div class="l">{l}</div></div>', unsafe_allow_html=True)
+            (f'{sum(graded) / len(graded):.1f}'.replace('.', ',') if graded else '—',
+             f'средний балл из {fmt(max(maxes))}' if maxes else 'средний балл'),
+            (str(doubts), 'со спорными местами'),
+            (str(n_groups), plural(n_groups, 'группа', 'группы', 'групп').split(' ', 1)[1])]
+    st.markdown('<div class="kpis">' + ''.join(f'<div class="kpi"><div class="v">{v}</div><div class="l">{l}</div></div>'
+                                             for v, l in kpis) + '</div>', unsafe_allow_html=True)
     st.write('')
 
     only_conf = st.toggle('Только подтверждённые', value=False, key='only_conf')
@@ -920,7 +946,7 @@ else:
     st.dataframe(df.drop(columns=['Отзыв студенту']), width='stretch', hide_index=True)
 
     e1, e2, e3, _ = st.columns([1.3, 1.6, 1.4, 2], vertical_alignment='center')
-    e1.download_button('⬇ Excel', export.to_excel(datas, meta['name']), f"{meta['name']}.xlsx",
+    e1.download_button('Скачать Excel', export.to_excel(datas, meta['name']), f"{meta['name']}.xlsx",
                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', width='stretch')
     with_photo = e3.checkbox('С фото работ', value=True, key='pdf_photo')
     if e2.button('Собрать PDF всех работ', width='stretch'):
@@ -929,5 +955,5 @@ else:
         with st.spinner(f'Собираю PDF: {len(items)} работ…'):
             st.session_state.pdf_all = export.to_pdf(items, meta['name'], include_photo=with_photo)
     if st.session_state.get('pdf_all'):
-        st.download_button('⬇ Скачать PDF', st.session_state.pdf_all, f"{meta['name']} — работы.pdf",
+        st.download_button('Скачать PDF', st.session_state.pdf_all, f"{meta['name']} — работы.pdf",
                            'application/pdf', type='primary')

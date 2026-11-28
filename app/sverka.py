@@ -21,6 +21,10 @@ def _img64(path: Path, max_side: int = 1600) -> str:
 def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallback_text: str = '') -> str:
     fg, bg, line, muted, paper = (('#F5F4EE', '#262624', 'rgba(255,255,255,.12)', '#9C9A92', '#30302E') if dark
                                   else ('#141413', '#FAF9F5', 'rgba(0,0,0,.10)', '#73726C', '#FFFFFF'))
+    def junk(b: dict) -> bool:  # крошечный блок, где модель ничего не прочла
+        x1, y1, x2, y2 = b.get('bbox') or (0, 0, 1, 1)
+        return b['text'].strip() in ('[неразборчиво]', '') and (x2 - x1) * (y2 - y1) < .01
+    blocks = [b for b in blocks if not junk(b)]
     data = json.dumps(blocks or [{'bbox': None, 'text': t} for t in fallback_text.split('\n') if t.strip()],
                       ensure_ascii=False)
     note = '' if blocks else ('<div class="note">Для этой работы нет координат строк — переобработайте её, '
