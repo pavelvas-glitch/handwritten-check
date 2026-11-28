@@ -378,13 +378,14 @@ if section == 'Задание':
     variants = meta.get('variants') or []
     st.markdown('<div class="subtitle">У каждого варианта своё условие, эталон и закреплённые критерии. '
                 'Все работы одного варианта оцениваются по одной шкале.</div>', unsafe_allow_html=True)
-    t1, t2, t3, _ = st.columns([1.1, 1.9, 1.9, 2])
-    if t1.button('+ Вариант', width='stretch'):
+    vbar = st.container(horizontal=True, gap='small', key='vbar')
+    t1 = t2 = vbar
+    if t1.button('+ Вариант', width='content'):
         variants.append({'title': f'Вариант {len(variants) + 1}', 'condition': '', 'reference': '', 'criteria': []})
         project.save({**meta, 'variants': variants})
         st.rerun()
     texts = [d.get('transcript', '') for d in datas if d.get('transcript')]
-    if t2.button('Найти варианты по работам', width='stretch', disabled=not texts,
+    if t2.button('Найти варианты по работам', width='content', disabled=not texts,
                  help='ИИ соберёт разные условия из шапок обработанных работ'):
         with st.spinner('Ищу разные условия в работах…'):
             found = core.detect_variants(texts, grade_model)
@@ -396,64 +397,31 @@ if section == 'Задание':
         st.toast(f'Найдено условий: {len(found)}')
         st.rerun()
 
-    if not variants:
-        st.info('Добавьте варианты вручную или найдите их по обработанным работам. '
-                'Пока вариантов нет, работы оцениваются по общему эталону ниже.')
-        c1, c2 = st.columns(2, gap='large')
-        reference = c1.text_area('Общий эталон', meta.get('reference', ''), height=260)
-        criteria = c2.text_area('Общие критерии', meta.get('criteria', ''), height=260)
-        if st.button('Сохранить', type='primary'):
-            project.save({**meta, 'reference': reference, 'criteria': criteria})
-            st.toast('Сохранено')
-
+    common = []  # общие критерии теперь пишутся свободным текстом в «Как оценивать»
     with st.container(key='rules_box'):
-        st.markdown('#### Правила оценивания')
-        st.markdown('<div class="muted">Общие правила проверки свободным текстом: шкала, за что снижать, ориентиры по баллам. '
-                    'Передаются модели при каждой оценке и важнее остальных указаний.</div>', unsafe_allow_html=True)
-        rules = st.text_area('Правила', meta.get('rules', ''), height=240, key='rules_txt', label_visibility='collapsed',
+        st.markdown('#### Как оценивать')
+        st.markdown('<div class="muted">Одно поле на всё: эталон, критерии, шкала, за что снижать, ориентиры по баллам. '
+                    'Пишите как удобно — модель сама разберёт и применит к каждой работе. '
+                    'Условия и эталоны конкретных вариантов — в карточках ниже.</div>', unsafe_allow_html=True)
+        rules = st.text_area('Как оценивать', meta.get('rules', ''), height=320, key='rules_txt', label_visibility='collapsed',
                              placeholder='Оценка по 10-балльной шкале, целые числа.\n'
-                                         'Предел или теорему нужно записать в общем виде с условиями до применения.\n'
-                                         'Полностью верная работа: 8–9 с замечанием, идеальная: 10.\n…')
+                                         'Любой предел или теорему нужно записать в общем виде с условиями до применения.\n'
+                                         'Полностью верная работа: 8–9 с замечанием, идеальная: 10.\n'
+                                         'Ответ в итоговой записи важнее всего.\n'
+                                         'Метод верный, ответ неверен: 4–5. Пусто или бессвязно: 1.')
         r1_, r2_, _ = st.columns([1.2, 1.6, 3], vertical_alignment='center')
         integer = r2_.checkbox('Только целые баллы', value=meta.get('integer_scores', False), key='rules_int')
-        if r1_.button('Сохранить правила', type='primary', width='stretch', key='rules_save'):
-            project.save({**meta, 'rules': rules, 'integer_scores': integer})
-            st.toast('Правила сохранены. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
+        if r1_.button('Сохранить', type='primary', width='stretch', key='rules_save'):
+            project.save({**meta, 'rules': rules, 'integer_scores': integer, 'common_criteria': [],
+                          'reference': '', 'criteria': ''})
+            st.toast('Сохранено. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
             st.rerun()
-
-    common = meta.get('common_criteria') or []
     if variants:
-        with st.container(key='common_crit'):
-            st.markdown('#### Критерии для всех вариантов')
-            st.markdown('<div class="muted">Если заполнить, эти пункты действуют для всех вариантов сразу, а критерии внутри '
-                        'вариантов не используются. Оставьте пустым, чтобы у каждого варианта были свои.</div>',
-                        unsafe_allow_html=True)
-            g1, g2 = st.columns([1.15, 1], gap='large')
-            common_txt = g1.text_area('Общие критерии', core.criteria_to_text(common), height=170, key='common_txt',
-                                      label_visibility='collapsed',
-                                      placeholder='Верная постановка / определение — 2 б.\nКлючевые преобразования — 4 б.\n'
-                                                  'Обоснование шагов — 2 б.\nВерный ответ — 2 б.')
-            with g2:
-                if common:
-                    for c in common:
-                        st.markdown(f'<div class="crit-chip"><b>{fmt(c["max"])}</b><span>{escape(plain(c["name"]))}</span></div>',
-                                    unsafe_allow_html=True)
-                    st.markdown(f'<div class="muted" style="margin-top:.4rem">Итого {fmt(sum(c["max"] for c in common))} б.</div>',
-                                unsafe_allow_html=True)
-                b1_, b2_ = st.columns(2)
-                if b1_.button('Применить ко всем', type='primary', width='stretch', key='common_save'):
-                    try:
-                        project.save({**meta, 'common_criteria': core.parse_criteria(common_txt, grade_model) if common_txt.strip() else []})
-                        st.session_state.pop('common_txt', None)
-                        st.toast('Сохранено. Чтобы пересчитать баллы — «Переоценить» в разделе «Работы».')
-                        st.rerun()
-                    except Exception as exc:  # noqa: BLE001
-                        st.error(f'Не удалось разобрать критерии: {exc}')
-                if common and b2_.button('Убрать общие', width='stretch', key='common_clear'):
-                    project.save({**meta, 'common_criteria': []})
-                    st.session_state.pop('common_txt', None)
-                    st.rerun()
         st.markdown('#### Варианты')
+    else:
+        st.markdown('<div class="muted" style="margin-top:.6rem">Если у контрольной несколько вариантов, добавьте их кнопкой '
+                    '«+ Вариант» или «Найти варианты по работам» — тогда у каждой работы будет свой эталон.</div>',
+                    unsafe_allow_html=True)
 
     for k, v in enumerate(variants):
         total_max = sum(c['max'] for c in core.criteria_for(v, meta))
@@ -576,8 +544,8 @@ elif section == 'Работы':
             query = st.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed', width=300)
         batch = todo if run_new else drafts if (regrade or redo) else []
         if batch:
-            if not (meta.get('criteria') or meta.get('reference')):
-                st.warning('Сначала заполните эталон или критерии в разделе «Задание».')
+            if not (meta.get('criteria') or meta.get('reference') or meta.get('rules') or meta.get('variants')):
+                st.warning('Сначала заполните «Как оценивать» в разделе «Задание».')
             else:
                 for w in batch:
                     core.enqueue(w, meta, use_enhanced=use_enhanced, ocr_model=ocr_model,

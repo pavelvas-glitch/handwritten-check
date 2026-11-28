@@ -449,7 +449,7 @@ GRADE_V_PROMPT = """Ты помогаешь преподавателю пров�
 {transcript}
 
 Верни только JSON:
-{{"student": {{"name": "<ФИО>", "group": "<группа>"}}, "variant": <номер варианта>, "scores": [{{"points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
+{{"student": {{"name": "<ФИО>", "group": "<группа>"}}, "variant": <номер варианта>, "scores": [{{"criterion": "<название пункта>", "max": <максимум>, "points": <число>, "comment": "<почему, 1-2 предложения>", "evidence": "<цитата из расшифровки или пусто>", "doubt": <true|false>}}], "summary": "<комментарий для преподавателя, 1-2 предложения>", "feedback": "<отзыв студенту на «вы», 2-3 предложения: что получилось, что исправить и почему; без баллов>"}}"""
 
 
 def rules_text(meta: dict | None) -> str:
@@ -457,7 +457,7 @@ def rules_text(meta: dict | None) -> str:
     rules = ((meta or {}).get('rules') or '').strip()
     if not rules:
         return ''
-    return ('## Правила оценивания преподавателя (обязательны; при расхождении с другими указаниями следуй им)\n'
+    return ('## Указания преподавателя: эталон, критерии и правила (обязательны; при расхождении с другими указаниями следуй им)\n'
             + rules + '\n\n')
 
 
@@ -471,7 +471,8 @@ def variants_text(variants: list[dict], meta: dict | None = None) -> str:
     out = []
     for k, v in enumerate(variants, 1):
         crit = '\n'.join(f"  {j}. {c['name']} — максимум {c['max']:g}. {c.get('description', '')}"
-                         for j, c in enumerate(criteria_for(v, meta), 1))
+                         for j, c in enumerate(criteria_for(v, meta), 1)) or \
+            '  (отдельно не заданы — составь пункты и шкалу по указаниям преподавателя; сумма максимумов 10)'
         out.append(f"## Вариант {k}: {v['title']}\nУсловие: {v['condition']}\nЭталон:\n{v['reference']}\nКритерии:\n{crit}")
     return '\n\n'.join(out)
 
@@ -521,8 +522,11 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
         return {**base, 'variant': '', 'variant_no': 0, 'scores': [],
                 'summary': base['summary'] or 'Работа не подошла ни к одному варианту — проверьте вручную.'}
     got = data.get('scores') or []
+    fixed = criteria_for(variants[num - 1], meta)
+    if not fixed:  # пункты составила модель по указаниям преподавателя
+        fixed = [{'name': g.get('criterion') or f'Пункт {j + 1}', 'max': float(g.get('max') or 1)} for j, g in enumerate(got)]
     scores = []
-    for j, c in enumerate(criteria_for(variants[num - 1], meta)):  # критерии закреплены: имена и максимумы из варианта
+    for j, c in enumerate(fixed):  # критерии закреплены: имена и максимумы из варианта
         sc = got[j] if j < len(got) else {}
         mx = float(c['max'])
         pts = max(0.0, min(float(sc.get('points') or 0), mx))
@@ -538,7 +542,7 @@ def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str 
     if meta.get('variants'):
         return grade_variants(transcript, meta, model, match_variant(condition, meta['variants']) if condition else 0)
     prompt = GRADE_PROMPT.format(rules=rules_text(meta), reference=meta.get('reference') or '(не задано)',
-                                 criteria=meta.get('criteria') or '(не заданы: оцени по эталону, 10 баллов)',
+                                 criteria=meta.get('criteria') or '(отдельно не заданы — бери пункты и шкалу из указаний преподавателя выше; если их нет, оцени по эталону из 10 баллов)',
                                  transcript=transcript)
     raw = chat(model, [{'type': 'text', 'text': prompt}], max_tokens=8000, reasoning='low')
     match = re.search(r'\{.*\}', raw, re.S)
