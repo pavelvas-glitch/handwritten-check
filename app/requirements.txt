@@ -1,0 +1,12 @@
+streamlit
+opencv-python-headless
+pillow
+numpy
+pandas
+openpyxl
+fpdf2
+matplotlib
+pypdf
+doclayout-yolo
+huggingface_hub
+dill

@@ -1,0 +1,933 @@
+"""Прототип проверки рукописных контрольных. Запуск: streamlit run app.py"""
+
+import re
+from html import escape
+from pathlib import Path
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as components
+
+import core
+import export
+import sverka
+
+st.set_page_config(page_title='Проверка контрольных', page_icon='✎', layout='wide')
+
+st.markdown("""
+<style>
+:root { --muted: rgba(128,128,128,1); --line: rgba(128,128,128,.22); --soft: rgba(128,128,128,.10);
+        --hover: rgba(128,128,128,.14); --accent: #C96442; }
+header[data-testid="stHeader"] { background: transparent; }
+.block-container { padding-top: 1.6rem; padding-bottom: 3rem; max-width: 1440px; }
+h1, h2, h3, h4 { font-family: ui-serif, Georgia, "Times New Roman", serif !important; font-weight: 500 !important; letter-spacing: -.01em; }
+h1 { font-size: 1.9rem !important; padding-bottom: 0 !important; }
+
+/* ---- сайдбар ---- */
+section[data-testid="stSidebar"] { border-right: 1px solid var(--line); }
+section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] { height: 2.2rem; padding: .4rem .6rem 0; }
+section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding-top: 0; }
+.brand { font-family: ui-serif, Georgia, serif; font-size: 1.15rem; margin: 0 0 .9rem .55rem; }
+.side-title { font-size: .7rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 1.1rem 0 .25rem .6rem; }
+section[data-testid="stSidebar"] [class*="st-key-proj"] button,
+section[data-testid="stSidebar"] .st-key-new_project button {
+  justify-content: flex-start !important; border: none !important; background: transparent !important;
+  padding: .42rem .6rem !important; min-height: 0 !important; width: 100%; border-radius: .5rem !important; box-shadow: none !important; }
+section[data-testid="stSidebar"] [class*="st-key-proj"] button > div,
+section[data-testid="stSidebar"] .st-key-new_project button > div { justify-content: flex-start; width: 100%; }
+section[data-testid="stSidebar"] [class*="st-key-proj"] button p,
+section[data-testid="stSidebar"] .st-key-new_project button p { font-size: .9rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+section[data-testid="stSidebar"] [class*="st-key-proj"] button:hover,
+section[data-testid="stSidebar"] .st-key-new_project button:hover { background: var(--hover) !important; }
+section[data-testid="stSidebar"] [class*="st-key-projactive"] button { background: var(--soft) !important; }
+section[data-testid="stSidebar"] [class*="st-key-projactive"] button p { font-weight: 600; }
+section[data-testid="stSidebar"] .st-key-new_project button p { color: var(--accent); font-weight: 500; }
+
+/* ---- общее ---- */
+.muted { color: var(--muted); font-size: .88rem; }
+.subtitle { color: var(--muted); font-size: .92rem; margin: -.2rem 0 .5rem; }
+.pill { display:inline-block; padding: .12rem .6rem; border-radius: 999px; font-size: .76rem; font-weight: 500;
+        background: var(--soft); border: 1px solid var(--line); white-space: nowrap; }
+.pill.ok   { background: rgba(76,150,70,.14);  border-color: rgba(76,150,70,.35);  color: #4E9A45; }
+.pill.warn { background: rgba(214,150,40,.14); border-color: rgba(214,150,40,.40); color: #C08420; }
+.pill.run { background: rgba(80,130,220,.13); border-color: rgba(80,130,220,.35); color: #5B8DEF; }
+.pill.err  { background: rgba(200,70,50,.13);  border-color: rgba(200,70,50,.35);  color: #D0583F; }
+.progress { height: 4px; background: var(--soft); border-radius: 4px; overflow: hidden; margin: 0 0 .6rem; max-width: 320px; }
+.st-key-sections { display: flex; justify-content: flex-end; }
+.st-key-sections > div { width: auto; margin-left: auto; padding-bottom: .9rem; }
+.st-key-photo img { max-width: none !important; }
+[data-testid="stChatMessage"] { background: transparent; padding: .4rem .2rem; }
+[class*="st-key-thumb_"] img { border-radius: .35rem; border: 1px solid var(--line); }
+.merge-bar { background: rgba(201,100,66,.10); border: 1px solid rgba(201,100,66,.35); border-radius: .7rem; padding: .7rem 1rem; }
+.kbd { display:inline-block; font-size:.72rem; padding:0 .35rem; border:1px solid var(--line); border-bottom-width:2px; border-radius:.3rem; color: var(--muted); }
+[class*="st-key-sug_"] button { border-radius: 999px; font-size: .85rem; }
+.progress > div { height: 100%; background: var(--accent); border-radius: 4px; }
+
+/* ---- список работ ---- */
+[class*="st-key-row_"] { position: relative; border-bottom: 1px solid var(--line); }
+[class*="st-key-row_"]:hover { background: var(--soft); }
+[class*="st-key-row_"] > div { gap: 0 !important; }
+[class*="st-key-row_"] [data-testid="stMarkdownContainer"] p { margin: 0; }
+.w-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 150px 76px 84px; align-items: center;
+         column-gap: 14px; padding: 10px 8px; min-height: 60px; }
+[class*="st-key-open_"] { position: absolute !important; top: 0 !important; left: 0 !important;
+  width: 100% !important; height: 100% !important; max-width: none !important; z-index: 3; margin: 0 !important; }
+[class*="st-key-open_"] > div, [class*="st-key-open_"] button { width: 100% !important; height: 100% !important; }
+[class*="st-key-open_"] button { opacity: 0; cursor: pointer; }
+.open-hint { text-align: right; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+[class*="st-key-row_"]:hover .open-hint { color: var(--accent); }
+.w-row.merge { grid-template-columns: minmax(0, 1fr) 64px 150px 76px; padding: 6px 0; }
+.w-main { min-width: 0; }
+.w-name { font-weight: 550; font-size: .95rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-sub { color: var(--muted); font-size: .78rem; line-height: 1.3; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-err { color: #D0583F; }
+.w-var { font-size: .8rem; color: var(--muted); text-align: center; white-space: nowrap; }
+.w-var.none { opacity: .45; }
+.w-score { font-family: ui-serif, Georgia, serif; font-size: 1.15rem; text-align: right; white-space: nowrap; }
+.w-score small { color: var(--muted); font-size: .8rem; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; display:flex; align-items:center; justify-content:center;
+          background: rgba(201,100,66,.16); color: var(--accent); font-weight: 600; font-size: .78rem; }
+.list-head { display: grid; grid-template-columns: 34px minmax(0, 1fr) 64px 150px 76px 84px; column-gap: 14px; padding: 0 8px .4rem;
+             color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--line); }
+.list-head span:nth-child(3) { text-align: center; } .list-head span:nth-child(5) { text-align: right; }
+
+/* ---- экран проверки ---- */
+.score-big { font-family: ui-serif, Georgia, serif; font-size: 2.2rem; line-height: 1; text-align: right; }
+.score-big small { font-size: 1rem; color: var(--muted); }
+.crit-title { font-weight: 600; font-size: .93rem; line-height: 1.3; }
+.crit-comment { opacity: .85; font-size: .86rem; margin-top: .2rem; line-height: 1.4; }
+.crit-quote { color: var(--muted); font-size: .8rem; border-left: 2px solid var(--line); padding-left: .55rem; margin-top: .4rem; }
+.summary { background: var(--soft); border-radius: .6rem; padding: .7rem .9rem; font-size: .88rem; margin-top: .4rem; }
+[class*="st-key-score_box"] input { font-family: ui-serif, Georgia, serif; font-size: 1.05rem; }
+
+/* ---- расшифровка ---- */
+.ln { color: var(--muted); font-size: .75rem; text-align: right; padding-top: .25rem; font-variant-numeric: tabular-nums; }
+.st-key-tr_preview [data-testid="stHorizontalBlock"] { border-bottom: 1px dashed var(--line); padding: .1rem 0; }
+.st-key-tr_preview [data-testid="stMarkdownContainer"] p { margin-bottom: .1rem; }
+.st-key-tredit textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: .85rem !important; }
+
+.st-key-tr_paper { background: #FFFFFF; color: #1F1E1D; border-radius: .4rem; padding: 1.6rem 2rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,.18); border: 1px solid var(--line); }
+.st-key-tr_paper p { font-family: "Latin Modern Roman", "CMU Serif", Georgia, serif; font-size: 1.02rem; line-height: 1.75; color: #1F1E1D; }
+.st-key-tr_paper .katex { font-size: 1.08em; color: #1F1E1D; }
+
+/* ---- варианты ---- */
+.crit-chip { border: 1px solid var(--line); border-radius: .5rem; padding: .35rem .6rem; margin-bottom: .3rem; font-size: .86rem; }
+.crit-chip b { display:inline-block; min-width: 1.6rem; color: var(--accent); font-family: ui-serif, Georgia, serif; }
+.plaque { display:flex; gap: 1.1rem; flex-wrap: wrap; align-items:center; font-size: .86rem; color: var(--muted); margin: -.2rem 0 .6rem; }
+.plaque b { color: inherit; font-weight: 600; }
+.changed { font-size: .74rem; padding: .05rem .45rem; border-radius: 999px; background: rgba(80,130,220,.13); color: #5B8DEF; white-space: nowrap; }
+
+/* ---- итоги ---- */
+.kpi { border: 1px solid var(--line); border-radius: .7rem; padding: .8rem 1rem; }
+.kpi .v { font-family: ui-serif, Georgia, serif; font-size: 1.7rem; }
+.kpi .l { color: var(--muted); font-size: .8rem; }
+</style>
+""", unsafe_allow_html=True)
+
+
+# ---------- помощники ----------
+
+def pill(d: dict) -> str:
+    if d.get('confirmed'):
+        return '<span class="pill ok">Подтверждена</span>'
+    if d['status'] == 'готов черновик':
+        if any(s.get('doubt') for s in d['scores']):
+            return '<span class="pill warn">Есть спорное</span>'
+        return '<span class="pill">Черновик</span>'
+    if d['status'] == 'ошибка':
+        return '<span class="pill err">Ошибка</span>'
+    if d['status'] not in ('загружена',):
+        return f'<span class="pill run">⏳ {escape(d["status"].capitalize())}</span>'
+    return f'<span class="pill">{escape(d["status"].capitalize())}</span>'
+
+
+def status_text(d: dict) -> str:
+    return 'Подтверждена' if d.get('confirmed') else {'готов черновик': 'Черновик'}.get(d['status'], d['status'].capitalize())
+
+
+def total(d: dict) -> tuple[float, float]:
+    return sum(s['points'] for s in d['scores']), sum(s['max'] for s in d['scores'])
+
+
+def plain(t: str) -> str:
+    """LaTeX → читаемый текст для мест, где формулы не отрисовываются (плашки, списки)."""
+    for a, b in [('\\to', '→'), ('\\infty', '∞'), ('\\left', ''), ('\\right', ''), ('\\cdot', '·'),
+                 ('\\log', 'log'), ('\\lim', 'lim'), ('\\ne', '≠'), ('\\pm', '±'), ('\\varepsilon', 'ε'),
+                 ('\\forall', '∀'), ('\\exists', '∃'), ('\\in', '∈'), ('\\mathbb N', 'ℕ'), ('\\mathbb R', 'ℝ')]:
+        t = t.replace(a, b)
+    t = re.sub(r'\\frac\{([^{}]*)\}\{([^{}]*)\}', r'(\1)/(\2)', t)
+    t = re.sub(r'\\frac(\d)(\d)', r'\1/\2', t)
+    t = re.sub(r'\\[a-zA-Z]+', '', t)
+    return t.replace('$', '').replace('{', '').replace('}', '')
+
+
+def who(d: dict) -> str:
+    return d.get('student') or 'ФИО не распознано'
+
+
+def initials(d: dict) -> str:
+    parts = (d.get('student') or '?').replace('.', ' ').split()
+    return ''.join(p[0] for p in parts[:2]).upper()
+
+
+def open_work(wid: str) -> None:
+    st.session_state.work = wid
+    st.session_state.section = 'Проверка'
+
+
+def page_image(work: core.Work) -> Path:
+    if not work.page.exists():
+        core.make_page(work)
+    return work.page
+
+
+UNREADABLE = '[неразборчиво]'
+
+
+def render_line(line: str) -> str:
+    """Строка расшифровки для markdown: подсветка нечитаемого, зачёркнутое оставляем как ~~ ~~."""
+    return line.replace(UNREADABLE, ':orange-background[неразборчиво]')
+
+
+def paper_markdown(text: str) -> str:
+    """Строка, целиком состоящая из одной формулы, выводится крупно, как выключная формула в LaTeX."""
+    text = re.sub(r'\\frac(?=\s*\{)', r'\\dfrac', text)
+    out = []
+    for line in text.split('\n'):
+        t = line.strip()
+        if t.startswith('$$') or (t.startswith('$') and t.endswith('$') and t.count('$') == 2 and len(t) > 2):
+            out.append('\n$$' + t.strip('$') + '$$\n')
+        else:
+            out.append(render_line(line) + '  ')
+    return '\n'.join(out)
+
+
+def transcript_pane(d: dict, tkey: str, wid: str) -> bool:
+    text = st.session_state[tkey]
+    original = d.get('transcript_ocr') or d['transcript']
+    n_bad = text.count(UNREADABLE)
+    info = []
+    if n_bad:
+        info.append(f'<span class="pill warn">неразборчиво: {n_bad}</span>')
+    if text != original:
+        info.append('<span class="pill ok">исправлено вручную</span>')
+
+    c0, c1, c2 = st.columns([1.6, 1.3, 2.1], vertical_alignment='center')
+    c0.markdown(' '.join(info) or '&nbsp;', unsafe_allow_html=True)
+    editing = c1.toggle('Править', key=f'edit{wid}')
+    regrade = c2.button('Пересчитать баллы', type='primary', width='stretch',
+                        disabled=text == d['transcript'], help='Оценить заново по исправленной расшифровке')
+    if editing:
+        with st.container(key='tredit'):
+            st.text_area('Текст расшифровки', key=tkey, height=690, label_visibility='collapsed')
+        h, r = st.columns([3, 1.6], vertical_alignment='center')
+        h.markdown('<div class="muted">Формулы в $…$, нечитаемое — [неразборчиво]. '
+                   'Нажмите вне поля, чтобы применить.</div>', unsafe_allow_html=True)
+        r.button('Сбросить правки', width='stretch', disabled=text == original,
+                 on_click=lambda: st.session_state.update({tkey: original}))
+    else:
+        with st.container(height=740, border=False, key='tr_paper'):
+            st.markdown(paper_markdown(text))
+    return regrade
+
+
+def chat_ui(history: list, save, works: list[dict], key: str, height: int,
+            suggestions: list[str], image: Path | None = None, intro: str = '') -> None:
+    """Чат с ассистентом. history — список {'role','content'}; save(history) сохраняет его."""
+    pending = st.session_state.pop(f'ask_{key}', None)
+    with st.container(height=height, border=True, key=f'chatbox_{key}'):
+        if not history and not pending:
+            st.markdown(f'<div class="muted" style="margin-bottom:.6rem">{intro}</div>', unsafe_allow_html=True)
+            for k, q in enumerate(suggestions):
+                st.button(q, key=f'sug_{key}_{k}', on_click=lambda q=q: st.session_state.update({f'ask_{key}': q}))
+        for m in history:
+            with st.chat_message(m['role'], avatar='🧑‍🏫' if m['role'] == 'user' else '✨'):
+                st.markdown(m['content'])
+        if pending:
+            with st.chat_message('user', avatar='🧑‍🏫'):
+                st.markdown(pending)
+            with st.chat_message('assistant', avatar='✨'):
+                with st.spinner('Думаю…'):
+                    try:
+                        answer = core.ask(pending, history, meta, works, image, grade_model)
+                    except Exception as exc:  # noqa: BLE001
+                        answer = f'Не получилось ответить: {exc}'
+                st.markdown(answer)
+            save(history + [{'role': 'user', 'content': pending}, {'role': 'assistant', 'content': answer}])
+    c1, c2 = st.columns([6, 1], vertical_alignment='center')
+    with c1:
+        q = st.chat_input('Спросите про работу…' if image else 'Спросите про все работы…', key=f'input_{key}')
+    if c2.button('Очистить', key=f'clear_{key}', disabled=not history, width='stretch'):
+        save([])
+        st.rerun()
+    if q:
+        st.session_state[f'ask_{key}'] = q
+        st.rerun()
+
+
+# ---------- сайдбар ----------
+with st.sidebar:
+    st.markdown('<div class="brand">✎ Проверка работ</div>', unsafe_allow_html=True)
+    if st.button('＋  Новая проверка', key='new_project', width='stretch'):
+        st.session_state.project = None
+        st.rerun()
+    st.markdown('<div class="side-title">Проверки</div>', unsafe_allow_html=True)
+    for p in core.list_projects():
+        m = p.load()
+        n = len(p.works())
+        active = st.session_state.get('project') == p.path.name
+        key = ('projactive_' if active else 'proj_') + p.path.name.replace('-', '_')
+        if st.button(m['name'], key=key, width='stretch'):
+            st.session_state.project = p.path.name
+            st.session_state.section = 'Работы' if n else 'Задание'
+            st.session_state.pop('work', None)
+            st.rerun()
+    st.write('')
+    src = core.key_source()
+    with st.expander('🔑 Ключ API' + ('' if src else ' — не задан'), expanded=not src):
+        st.caption('Ключ OpenRouter для распознавания и оценки. '
+                   + ('Сейчас используется ключ из интерфейса.' if src == 'interface'
+                      else f'Сейчас ключ берётся из {Path(src).parent.name}/.env.' if src else 'Ключ ещё не задан.'))
+        new_key = st.text_input('Ключ', type='password', placeholder='sk-or-v1-…', label_visibility='collapsed')
+        remember = st.checkbox('Запомнить на этом компьютере', value=True,
+                               help='Сохранить в work/app/.env (файл не попадает в git)')
+        if st.button('Сохранить ключ', disabled=not new_key.strip(), width='stretch'):
+            core.set_api_key(new_key, remember)
+            err = core.check_api_key()
+            if err:
+                st.error(f'Ключ не принят: {err}')
+            else:
+                st.success('Ключ работает')
+    with st.expander('Настройки моделей'):
+        ocr_model = st.text_input('OCR', core.OCR_MODEL)
+        grade_model = st.text_input('Оценивание', core.GRADE_MODEL)
+        use_enhanced = st.checkbox('OCR по обработанному фото', True)
+
+# ---------- новая проверка ----------
+if not st.session_state.get('project'):
+    st.title('Новая проверка')
+    st.markdown('<div class="subtitle">Одна проверка — одна контрольная: эталон, критерии и все работы студентов.</div>',
+                unsafe_allow_html=True)
+    with st.form('new', border=False):
+        c, _ = st.columns([2, 3])
+        name = c.text_input('Название', placeholder='Например, МКР 4')
+        if st.form_submit_button('Создать проверку', type='primary') and name.strip():
+            st.session_state.project = core.create_project(name.strip()).path.name
+            st.session_state.section = 'Задание'
+            st.rerun()
+    st.stop()
+
+project = core.Project(core.PROJECTS / st.session_state.project)
+meta = project.load()
+if isinstance(meta.get('criteria'), list):  # старый формат таблицей
+    meta['criteria'] = '\n'.join(f"{c['name']} — {c['max']:g} б. {c.get('description', '')}" for c in meta['criteria'])
+works_all = project.works()
+datas = [w.load() for w in works_all]
+n_conf = sum(d['confirmed'] for d in datas)
+
+hl, hr = st.columns([1.3, 2], vertical_alignment='bottom')
+with hl:
+    st.title(meta['name'])
+    sub = f'{len(datas)} работ · подтверждено {n_conf}' if datas else 'Работ пока нет'
+    bar = (f'<div class="progress"><div style="width:{100 * n_conf / len(datas):.0f}%"></div></div>' if datas else '')
+    st.markdown(f'<div class="subtitle">{sub}</div>{bar}', unsafe_allow_html=True)
+with hr:
+    with st.container(key='sections'):
+        section = st.segmented_control('Раздел', ['Задание', 'Работы', 'Проверка', 'Итоги', 'Ассистент'],
+                                       key='section', default='Задание', label_visibility='collapsed') or 'Задание'
+
+# ---------- Задание ----------
+if section == 'Задание':
+    variants = meta.get('variants') or []
+    st.markdown('<div class="subtitle">У каждого варианта своё условие, эталон и закреплённые критерии. '
+                'Все работы одного варианта оцениваются по одной шкале.</div>', unsafe_allow_html=True)
+    t1, t2, t3, _ = st.columns([1.1, 1.9, 1.9, 2])
+    if t1.button('＋ Вариант', width='stretch'):
+        variants.append({'title': f'Вариант {len(variants) + 1}', 'condition': '', 'reference': '', 'criteria': []})
+        project.save({**meta, 'variants': variants})
+        st.rerun()
+    texts = [d.get('transcript', '') for d in datas if d.get('transcript')]
+    if t2.button('✨ Найти варианты по работам', width='stretch', disabled=not texts,
+                 help='ИИ соберёт разные условия из шапок обработанных работ'):
+        with st.spinner('Ищу разные условия в работах…'):
+            found = core.detect_variants(texts, grade_model)
+        known = {v['condition'] for v in variants}
+        for c in found:
+            if c not in known:
+                variants.append({'title': f'Вариант {len(variants) + 1}', 'condition': c, 'reference': '', 'criteria': []})
+        project.save({**meta, 'variants': variants})
+        st.toast(f'Найдено условий: {len(found)}')
+        st.rerun()
+    lecture = t3.file_uploader('PDF лекции — ИИ решает задачи в её обозначениях', type=['pdf'], key='lecture',
+                               help='PDF лекции: ИИ будет решать задачи в её обозначениях')
+    if lecture is not None and meta.get('lecture_name') != lecture.name:
+        meta.update(lecture_text=core.file_to_text(lecture.name, lecture.getvalue()), lecture_name=lecture.name)
+        project.save(meta)
+    if meta.get('lecture_name'):
+        t3.caption(f"Лекция: {meta['lecture_name']}")
+
+    if not variants:
+        st.info('Добавьте варианты вручную или найдите их по обработанным работам. '
+                'Пока вариантов нет, работы оцениваются по общему эталону ниже.')
+        c1, c2 = st.columns(2, gap='large')
+        reference = c1.text_area('Общий эталон', meta.get('reference', ''), height=260)
+        criteria = c2.text_area('Общие критерии', meta.get('criteria', ''), height=260)
+        if st.button('Сохранить', type='primary'):
+            project.save({**meta, 'reference': reference, 'criteria': criteria})
+            st.toast('Сохранено')
+
+    for k, v in enumerate(variants):
+        total_max = sum(c['max'] for c in v.get('criteria', []))
+        n_works = sum(1 for d in datas if d.get('variant_no') == k + 1)
+        label = f"**Вариант {k + 1}** · {v['title']} · {total_max:g} б." + (f' · {n_works} работ' if n_works else '')
+        with st.expander(label, expanded=not v.get('reference')):
+            c1, c2 = st.columns([1.15, 1], gap='large')
+            with c1:
+                title = st.text_input('Название', v['title'], key=f'vt{k}')
+                cond = st.text_area('Условие', v['condition'], key=f'vc{k}', height=90)
+                ref = st.text_area('Эталонное решение', v['reference'], key=f'vr{k}', height=190,
+                                   placeholder='Решение текстом, формулы в $…$. Можно загрузить файл или попросить ИИ.')
+                u1, u2 = st.columns([1.3, 1])
+                up = u1.file_uploader('Файл с решением', type=['pdf', 'png', 'jpg', 'jpeg', 'txt'], key=f'vu{k}',
+                                      label_visibility='collapsed')
+                if up is not None and st.session_state.get(f'vu_done{k}') != up.name:
+                    with st.spinner('Читаю файл…'):
+                        v['reference'] = (v['reference'] + '\n\n' if v['reference'] else '') + core.file_to_text(up.name, up.getvalue())
+                    st.session_state[f'vu_done{k}'] = up.name
+                    st.session_state.pop(f'vr{k}', None)
+                    project.save({**meta, 'variants': variants})
+                    st.rerun()
+                if u2.button('✨ Решить и составить критерии', key=f'vs{k}', disabled=not cond.strip(), width='stretch'):
+                    with st.spinner('Решаю задачу…'):
+                        sol = core.solve_variant(cond, meta.get('lecture_text', ''), grade_model)
+                    v.update(condition=cond, reference=sol.get('reference', ''),
+                             criteria=[{'name': c['name'], 'max': float(c.get('max') or 1), 'description': c.get('description', '')}
+                                       for c in sol.get('criteria', [])])
+                    if v['title'].startswith('Вариант') and sol.get('title'):
+                        v['title'] = sol['title']
+                    for key in (f'vt{k}', f'vr{k}', f'vk{k}'):
+                        st.session_state.pop(key, None)
+                    project.save({**meta, 'variants': variants})
+                    st.rerun()
+                if ref.strip():
+                    with st.container(border=True):
+                        st.markdown('<div class="muted">Так эталон увидит проверяющий</div>', unsafe_allow_html=True)
+                        st.markdown(ref.replace('\n', '  \n'))
+            with c2:
+                crit_txt = st.text_area('Критерии — по строке на пункт: «что — баллы — что засчитывать»',
+                                        core.criteria_to_text(v.get('criteria', [])), key=f'vk{k}', height=220,
+                                        placeholder='Переход к пределу — 2 б. — записано a = ½(a + 81/a)\n'
+                                                    'Отбор корня — 1 б. — объяснено, почему не −9\nОтвет 9 — 2 б.')
+                st.markdown('<div class="muted" style="margin:.2rem 0 .3rem">Закреплённые пункты:</div>', unsafe_allow_html=True)
+                for c in v.get('criteria', []):
+                    st.markdown(f'<div class="crit-chip"><b>{c["max"]:g}</b> {escape(plain(c["name"]))}'
+                                f'<span class="muted"> {escape(plain(c.get("description", "")))}</span></div>', unsafe_allow_html=True)
+                s1, s2 = st.columns([1.2, 1])
+                if s1.button('Сохранить вариант', type='primary', key=f'vsave{k}', width='stretch'):
+                    try:
+                        crit = core.parse_criteria(crit_txt, grade_model)
+                    except Exception as exc:  # noqa: BLE001
+                        st.error(f'Не удалось разобрать критерии: {exc}')
+                        crit = v.get('criteria', [])
+                    v.update(title=title, condition=cond, reference=ref, criteria=crit)
+                    st.session_state.pop(f'vk{k}', None)
+                    project.save({**meta, 'variants': variants})
+                    st.toast('Вариант сохранён. Чтобы применить к работам — «Переоценить» в разделе «Работы».')
+                    st.rerun()
+                with s2.popover('Удалить', width='stretch'):
+                    if st.button('Удалить вариант', key=f'vdel{k}', type='primary'):
+                        variants.pop(k)
+                        project.save({**meta, 'variants': variants})
+                        st.rerun()
+
+    st.write('')
+    with st.popover('Удалить проверку'):
+        st.write('Проверка и все загруженные работы будут удалены.')
+        if st.button('Удалить навсегда', type='primary'):
+            core.delete_project(project)
+            st.session_state.project = None
+            st.rerun()
+
+# ---------- Работы ----------
+elif section == 'Работы':
+    with st.expander('＋  Добавить работы', expanded=not works_all):
+        a, b = st.columns(2, gap='large')
+        with a:
+            st.markdown('**Из папки**')
+            known = core.candidate_folders()
+            pick = st.selectbox('Папка', [None] + known, label_visibility='collapsed',
+                                format_func=lambda p: 'Выберите папку…' if p is None else f'{p.name}  ·  {len(core.images_in(p))} фото')
+            manual = st.text_input('Путь', placeholder='или вставьте путь к папке', label_visibility='collapsed')
+            folder = Path(manual).expanduser() if manual.strip() else pick
+            if st.button('Добавить из папки', disabled=folder is None):
+                if not folder.is_dir():
+                    st.error('Папка не найдена')
+                else:
+                    added = sum(project.add_image(f.name, f.read_bytes(), str(f)) is not None for f in core.images_in(folder))
+                    st.toast(f'Добавлено работ: {added}')
+                    st.rerun()
+        with b:
+            st.markdown('**Отдельные файлы**')
+            files = st.file_uploader('Фото', type=['jpg', 'jpeg', 'png', 'webp'], accept_multiple_files=True,
+                                     label_visibility='collapsed')
+            if st.button('Добавить файлы', disabled=not files):
+                added = sum(project.add_image(f.name, f.getvalue()) is not None for f in files)
+                st.toast(f'Добавлено работ: {added}')
+                st.rerun()
+
+    if works_all:
+        todo = [w for w, d in zip(works_all, datas) if d['status'] in ('загружена', 'ошибка')]
+        drafts = [w for w, d in zip(works_all, datas) if not d['confirmed'] and d['status'] == 'готов черновик']
+        f1, f2, b1, b2, b3 = st.columns([3.1, 1.8, 1.5, 1.2, 1.4], vertical_alignment='center')
+        flt = f1.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Готовые'], default='Все',
+                                   label_visibility='collapsed', key='flt') or 'Все'
+        query = f2.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed')
+        run_new = b1.button(f'Обработать новые · {len(todo)}', type='primary', disabled=not todo, width='stretch')
+        regrade = b2.button('Переоценить', width='stretch', disabled=not drafts,
+                            help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
+        redo = b3.button('Распознать заново', width='stretch', disabled=not drafts,
+                         help='Повторить OCR и оценку для неподтверждённых работ')
+        batch = todo if run_new else drafts if (regrade or redo) else []
+        if batch:
+            if not (meta.get('criteria') or meta.get('reference')):
+                st.warning('Сначала заполните эталон или критерии в разделе «Задание».')
+            else:
+                for w in batch:
+                    core.enqueue(w, meta, use_enhanced=use_enhanced, ocr_model=ocr_model,
+                                 grade_model=grade_model, redo_ocr=redo)
+                st.toast(f'В очереди: {len(batch)}. Можно уже проверять готовые работы.')
+                st.rerun()
+
+        merge_mode = st.toggle('Склеить страницы', key='merge_mode',
+                               help='Если одна работа снята на несколько фото: отметьте их и объедините')
+
+        # подсказка: обработанные фото без ФИО — вероятно, продолжение предыдущей работы
+        by_time = sorted(zip(works_all, datas), key=lambda x: x[1].get('name', ''))
+        orphans = [(k, w, d) for k, (w, d) in enumerate(by_time)
+                   if k > 0 and d['status'] == 'готов черновик' and not d.get('student') and not d['confirmed']]
+        if orphans and not merge_mode:
+            with st.container(border=True):
+                st.markdown(f'**Похоже на вторые страницы: {len(orphans)}.** На этих фото не нашлось ФИО. '
+                            'Если это продолжение работы, снятой перед ними, их можно присоединить.')
+                for k, w, d in orphans[:6]:
+                    pw, pd_ = by_time[k - 1]
+                    c0, c1, c2, c3 = st.columns([.6, .6, 4, 1.6], vertical_alignment='center')
+                    c0.image(str(pw.enhanced if pw.enhanced.exists() else pw.original), width=56)
+                    c1.image(str(w.enhanced if w.enhanced.exists() else w.original), width=56)
+                    c2.markdown(f'<div class="w-name">{escape(d["name"])}</div>'
+                                f'<div class="w-sub">после «{escape(who(pd_))}» · {escape(pd_["name"])}</div>',
+                                unsafe_allow_html=True)
+                    if c3.button('Присоединить', key=f'join_{w.path.name}', width='stretch'):
+                        core.merge(pw, [w])
+                        core.enqueue(pw, meta, use_enhanced=use_enhanced, ocr_model=ocr_model, grade_model=grade_model)
+                        st.toast('Страница присоединена, работа переоценивается')
+                        st.rerun()
+
+        def keep(d: dict) -> bool:
+            if flt == 'Черновики' and (d['confirmed'] or d['status'] != 'готов черновик'):
+                return False
+            if flt == 'Спорные' and (d['confirmed'] or not any(s.get('doubt') for s in d['scores'])):
+                return False
+            if flt == 'Готовые' and not d['confirmed']:
+                return False
+            q = query.strip().lower()
+            return not q or q in (d.get('student') or '').lower() or q in (d.get('group') or '').lower()
+
+        n_busy = core.busy(works_all)
+
+        @st.fragment(run_every=2 if n_busy else None)
+        def work_list():
+            ws = project.works()
+            ds = [w.load() for w in ws]
+            running = core.busy(ws)
+            if n_busy and not running:
+                st.rerun()  # всё обработано — обновить страницу целиком
+            if running:
+                done = sum(d['status'] in ('готов черновик', 'ошибка') for d in ds)
+                st.progress(done / len(ds), f'Обрабатывается {running} · готово {done} из {len(ds)}. '
+                                            'Готовые работы уже можно открывать.')
+            if merge_mode:
+                shown = sorted(zip(ws, ds), key=lambda x: x[1].get('name', ''))
+            else:
+                shown = sorted([(w, d) for w, d in zip(ws, ds) if keep(d)],
+                               key=lambda x: (x[1].get('group') or '', x[1].get('student') or 'я'))
+            selected = [(w, d) for w, d in shown if st.session_state.get(f'sel_{w.path.name}')]
+            if merge_mode:
+                with st.container(key='merge_bar'):
+                    if len(selected) < 2:
+                        st.markdown('<div class="merge-bar">Отметьте фото одной работы — минимум два. '
+                                    'Список отсортирован по времени съёмки, страницы встанут в этом порядке.</div>',
+                                    unsafe_allow_html=True)
+                    else:
+                        st.markdown(f'<div class="merge-bar"><b>Получится одна работа из {len(selected)} страниц.</b> '
+                                    'Проверьте порядок и, если нужно, выберите первую страницу.</div>',
+                                    unsafe_allow_html=True)
+                        names = [d['name'] for _, d in selected]
+                        first = st.selectbox('Первая страница (с ФИО)', range(len(selected)),
+                                             format_func=lambda k: f'{names[k]} · {who(selected[k][1])}', key='merge_first')
+                        order = [selected[first]] + [x for k, x in enumerate(selected) if k != first]
+                        cols = st.columns(7)
+                        for k, (w, d) in enumerate(order):
+                            with cols[k % 7]:
+                                st.image(str(w.enhanced if w.enhanced.exists() else w.original), width='stretch')
+                                st.caption(f'Стр. {k + 1} · ' + escape(d['name'][-8:]))
+                        if st.button(f'Склеить {len(order)} фото в одну работу', type='primary'):
+                            core.merge(order[0][0], [w for w, _ in order[1:]])
+                            core.enqueue(order[0][0], meta, use_enhanced=use_enhanced, ocr_model=ocr_model,
+                                         grade_model=grade_model)
+                            for w, _ in order:
+                                st.session_state.pop(f'sel_{w.path.name}', None)
+                            st.session_state.merge_mode = False
+                            st.rerun()
+            st.write('')
+            st.markdown('<div class="list-head"><span></span><span>Студент</span><span>Вариант</span><span>Статус</span>'
+                        '<span>Балл</span><span></span></div>', unsafe_allow_html=True)
+            for w, d in shown:
+                with st.container(key=f'row_{w.path.name}'):
+                    n_pages = len(w.pages)
+                    ready_ = d['status'] == 'готов черновик'
+                    sub = ' · '.join(x for x in [d.get('group'), f'{n_pages} стр.' if n_pages > 1 else '', d['name']] if x)
+                    err = f'<div class="w-sub w-err">{escape(d["error"][:140])}</div>' if d.get('error') else ''
+                    var = (f'<span class="w-var">вар. {escape(str(d["variant"]))}</span>' if d.get('variant')
+                           else '<span class="w-var none">—</span>')
+                    score = f'{total(d)[0]:g}<small> / {total(d)[1]:g}</small>' if d['scores'] else ''
+                    info = (f'<div class="w-main"><div class="w-name">{escape(who(d))}</div>'
+                            f'<div class="w-sub">{escape(sub)}</div>{err}</div>{var}'
+                            f'<div class="w-pill">{pill(d)}</div><div class="w-score">{score}</div>')
+                    if merge_mode:
+                        c0, cimg, c1, c4 = st.columns([.35, .55, 7.2, 1.1], vertical_alignment='center')
+                        c0.checkbox('Выбрать', key=f'sel_{w.path.name}', label_visibility='collapsed')
+                        with cimg.container(key=f'thumb_{w.path.name}'):
+                            st.image(str(w.enhanced if w.enhanced.exists() else w.original), width=52)
+                        c1.markdown(f'<div class="w-row merge">{info}</div>', unsafe_allow_html=True)
+                        c4.button('Открыть', key=f'openb_{w.path.name}', on_click=open_work, args=(w.path.name,),
+                                  disabled=not ready_, width='stretch')
+                    else:
+                        hint = '<div class="open-hint">Открыть →</div>' if ready_ else '<div></div>'
+                        st.markdown(f'<div class="w-row"><div class="avatar">{escape(initials(d))}</div>{info}{hint}</div>',
+                                    unsafe_allow_html=True)
+                        # невидимая кнопка на всю строку: клик в любом месте открывает работу
+                        if ready_ and st.button('Открыть', key=f'open_{w.path.name}', on_click=open_work,
+                                                args=(w.path.name,)):
+                            st.rerun(scope='app')
+                if merge_mode and st.session_state.get('section') == 'Проверка':
+                    st.rerun(scope='app')
+            if not shown:
+                st.markdown('<p class="muted" style="padding:1rem .4rem">Ничего не найдено.</p>', unsafe_allow_html=True)
+
+        work_list()
+
+# ---------- Проверка ----------
+elif section == 'Проверка':
+    ready = sorted([(w, d) for w, d in zip(works_all, datas) if d['status'] == 'готов черновик'],
+                   key=lambda x: (x[1].get('variant_no') or 99, x[1].get('group') or '', x[1].get('student') or 'я'))
+    if not ready:
+        st.info('Нет обработанных работ. Добавьте и обработайте их в разделе «Работы».')
+        st.stop()
+    ids = [w.path.name for w, _ in ready]
+    labels = {w.path.name: f"{who(d)}  ·  {d.get('group') or 'группа ?'}"
+                           + (f"  ·  вар. {d['variant']}" if d.get('variant') else '') + f"  ·  {status_text(d)}"
+              for w, d in ready}
+    if st.session_state.get('work') not in ids:
+        st.session_state.work = ids[0]
+    i = ids.index(st.session_state.work)
+    work, d = ready[i]
+    wid = work.path.name
+    variants = meta.get('variants') or []
+    variant = variants[d['variant_no'] - 1] if d.get('variant_no') and d['variant_no'] <= len(variants) else None
+
+    # плашка: вариант, страницы, прогресс, сколько осталось
+    import datetime as _dt
+    stamps = sorted(_dt.datetime.fromisoformat(x['confirmed_at']) for x in datas if x.get('confirmed_at'))
+    gaps = [(b_ - a_).total_seconds() for a_, b_ in zip(stamps, stamps[1:]) if 0 < (b_ - a_).total_seconds() < 900]
+    per = (sum(gaps) / len(gaps)) if len(gaps) >= 2 else 90
+    left_n = len(datas) - n_conf
+    eta = f'≈ {max(1, round(left_n * per / 60))} мин' if left_n else 'всё проверено'
+    bits = [f"<b>Вариант {d['variant']}</b> · {escape(plain(variant['title']))}" if variant else '<b>Вариант не определён</b>',
+            f'{len(work.pages)} стр.', f'проверено <b>{n_conf}</b> из {len(datas)}', f'осталось {eta}']
+    st.markdown('<div class="plaque">' + '<span>·</span>'.join(f'<span>{x}</span>' for x in bits) + '</div>',
+                unsafe_allow_html=True)
+
+    nav1, nav2, nav3 = st.columns([.6, 8, .6])
+    nav1.button('←', key='nav_prev', disabled=i == 0, width='stretch', on_click=open_work, args=(ids[i - 1],),
+                help='Предыдущая (←)')
+    jump = nav2.selectbox('Работа', ids, index=i, label_visibility='collapsed', key=f'jump{wid}',
+                          format_func=lambda k: f'{ids.index(k) + 1} / {len(ids)}   ·   {labels[k]}')
+    if jump != wid:
+        open_work(jump)
+        st.rerun()
+    nav3.button('→', key='nav_next', disabled=i == len(ids) - 1, width='stretch',
+                on_click=open_work, args=(ids[min(i + 1, len(ids) - 1)],), help='Следующая (→)')
+    components.html("""<script>
+    const doc = window.parent.document;
+    if (!window.parent.__checkHotkeys) {
+      window.parent.__checkHotkeys = true;
+      doc.addEventListener('keydown', (e) => {
+        const el = doc.activeElement, tag = (el && el.tagName || '').toLowerCase();
+        const typing = tag === 'input' || tag === 'textarea' || (el && el.isContentEditable);
+        const click = (sel) => { const b = doc.querySelector(sel + ' button'); if (b && !b.disabled) { e.preventDefault(); b.click(); } };
+        if (e.key === 'Enter' && (!typing || e.metaKey || e.ctrlKey)) click('.st-key-confirm');
+        else if (!typing && e.key === 'ArrowLeft') click('.st-key-nav_prev');
+        else if (!typing && e.key === 'ArrowRight') click('.st-key-nav_next');
+      });
+    }
+    </script>""", height=0)
+
+    new_scores = [{**s_, 'points': float(st.session_state.get(f'score_{wid}_{k}', s_['points']))}
+                  for k, s_ in enumerate(d['scores'])]
+    got, mx = sum(x['points'] for x in new_scores), sum(x['max'] for x in new_scores)
+
+    with st.container(border=True):
+        h1, h2, h3, h4 = st.columns([2.6, 1.5, 1.1, 1.7], vertical_alignment='center')
+        name = h1.text_input('ФИО', d.get('student', ''), key=f'name{wid}', placeholder='Не распознано')
+        group = h2.text_input('Группа', d.get('group', ''), key=f'group{wid}', placeholder='Не распознана')
+        h3.markdown(f'<div class="score-big">{got:g}<small> / {mx:g}</small></div>'
+                    f'<div style="text-align:right;margin-top:.45rem">{pill(d)}</div>', unsafe_allow_html=True)
+        with h4:
+            confirm_btn = st.button('Снять подтверждение' if d['confirmed'] else 'Подтвердить и дальше →',
+                                    key='confirm', type='secondary' if d['confirmed'] else 'primary', width='stretch',
+                                    help='Enter (в поле ввода — Cmd/Ctrl+Enter)')
+            save_btn = st.button('Сохранить черновик', width='stretch')
+
+    pages = work.pages
+    m1, m2, m3, m4 = st.columns([2.4, 1.3, 1.2, 1], vertical_alignment='center')
+    mode = m1.segmented_control('Режим', ['Сверка', 'Оценка', 'Ассистент'], default='Сверка',
+                                key=f'mode{wid}', label_visibility='collapsed') or 'Сверка'
+    view = m2.segmented_control('Фото', ['Чернила', 'Оригинал'], default='Оригинал',
+                                key=f'view{wid}', label_visibility='collapsed') or 'Оригинал'
+    page_no = 1
+    if len(pages) > 1:
+        page_no = m3.segmented_control('Страница', list(range(1, len(pages) + 1)), default=1,
+                                       format_func=lambda k: f'стр. {k}', key=f'pg{wid}',
+                                       label_visibility='collapsed') or 1
+    page = pages[page_no - 1]
+    img = work.ink(page) if view == 'Чернила' and work.ink(page).exists() else page
+    tkey = f't{wid}'
+    if tkey not in st.session_state:
+        st.session_state[tkey] = d['transcript']
+    regrade_btn = False
+
+    def ref_panel():
+        if not variant:
+            return
+        with st.expander(f"Эталон · вариант {d['variant']}", expanded=False):
+            st.markdown(f"**Условие.** {variant['condition']}")
+            st.markdown(variant['reference'].replace('\n', '  \n'))
+            st.markdown('**Критерии:** ' + '; '.join(f"{c['name']} — {c['max']:g}" for c in variant['criteria']))
+
+    if mode == 'Сверка':
+        page_blocks = (d.get('page_blocks') or [])
+        blocks = page_blocks[page_no - 1] if page_no - 1 < len(page_blocks) else []
+        texts = d.get('page_transcripts') or [d['transcript']]
+        dark = getattr(getattr(st.context, 'theme', None), 'type', 'light') == 'dark'
+        components.html(sverka.html(img, blocks, dark, 740, texts[min(page_no, len(texts)) - 1] if texts else ''),
+                        height=760)
+        e1, e2, e3, _ = st.columns([1.3, 1.5, 1.6, 2], vertical_alignment='center')
+        editing = e1.toggle('Править строки', key=f'edit{wid}')
+        if page_no > 1:
+            with e3.popover(f'Отделить стр. {page_no}'):
+                st.write('Страница станет отдельной работой, эта работа будет переоценена.')
+                if st.button('Отделить', type='primary', key=f'split{wid}'):
+                    new = core.split_page(project, work, page_no - 1)
+                    for w_ in (work, new):
+                        core.enqueue(w_, meta, use_enhanced=use_enhanced, ocr_model=ocr_model, grade_model=grade_model)
+                    st.rerun()
+        if editing:
+            if blocks:
+                st.markdown('<div class="muted">Номера совпадают со строками выше. Формулы в $…$.</div>', unsafe_allow_html=True)
+                cols = st.columns(2)
+                new_texts = []
+                for k, b_ in enumerate(blocks):
+                    new_texts.append(cols[k % 2].text_area(f'Строка {k + 1}', b_['text'], key=f'blk{wid}_{page_no}_{k}',
+                                                           height=68))
+                if e2.button('Применить правки', type='primary'):
+                    for b_, t_ in zip(blocks, new_texts):
+                        b_['text'] = t_
+                    page_blocks[page_no - 1] = blocks
+                    texts = list(texts)
+                    texts[page_no - 1] = '\n'.join(t_ for t_ in new_texts if t_.strip())
+                    joined = core.join_pages(texts)
+                    work.update(page_blocks=page_blocks, page_transcripts=texts, transcript=joined)
+                    st.session_state[tkey] = joined
+                    st.toast('Расшифровка обновлена. Баллы можно пересчитать во вкладке «Оценка».')
+                    st.rerun()
+            else:
+                transcript_pane(d, tkey, wid)
+    else:
+        left, right = st.columns([1.1, 1], gap='large')
+        with left:
+            with st.container(height=780, border=True, key='photo'):
+                st.image(str(img), width='stretch')
+            st.markdown('<div class="muted" style="margin-top:.4rem"><span class="kbd">←</span> <span class="kbd">→</span> '
+                        'соседняя работа · <span class="kbd">Enter</span> подтвердить и дальше</div>', unsafe_allow_html=True)
+        with right:
+            if mode == 'Ассистент':
+                chat_ui(d.get('chat', []), lambda h: work.update(chat=h), [d], f'w{wid}', 720,
+                        ['Где в решении ошибка?', 'Сверь расшифровку с фото: что прочитано неверно?',
+                         'Почему поставлен такой балл?', 'Есть ли в работе обоснование ответа?'],
+                        image=page, intro='Ассистент видит фото, расшифровку, баллы, эталон и критерии этой работы.')
+            else:
+                with st.container(height=780, border=False):
+                    ref_panel()
+                    if not d['scores']:
+                        st.warning('Работа не подошла ни к одному варианту. Проверьте условие в шапке '
+                                   'или добавьте вариант в разделе «Задание».')
+                    for k, s_ in enumerate(d['scores']):
+                        with st.container(border=True):
+                            t, p_ = st.columns([4, 1.15])
+                            flag = '<span class="pill warn" style="margin-left:.4rem">сверить с фото</span>' if s_.get('doubt') else ''
+                            cur = float(st.session_state.get(f'score_{wid}_{k}', s_['points']))
+                            ai = s_.get('ai_points')
+                            changed = (f'<span class="changed" style="margin-left:.4rem">ИИ: {ai:g} → вы: {cur:g}</span>'
+                                       if ai is not None and abs(ai - cur) > 1e-9 else '')
+                            t.markdown(f'**{s_["criterion"]}**')
+                            t.markdown(f'<div class="crit-title" style="margin-top:-.6rem">{flag}{changed}</div>'
+                                       f'<div class="crit-comment">{escape(s_["comment"])}</div>'
+                                       + (f'<div class="crit-quote">{escape(s_["evidence"])}</div>' if s_.get('evidence') else ''),
+                                       unsafe_allow_html=True)
+                            with p_.container(key=f'score_box_{wid}_{k}'):
+                                st.number_input(f'из {s_["max"]:g}', 0.0, float(s_['max']), float(s_['points']), 0.5,
+                                                format='%g', key=f'score_{wid}_{k}')
+                    if d.get('summary'):
+                        st.markdown(f'<div class="summary">{escape(d["summary"])}</div>', unsafe_allow_html=True)
+                    st.write('')
+                    st.markdown('**Отзыв студенту**')
+                    fkey = f'fb{wid}'
+                    if fkey not in st.session_state:
+                        st.session_state[fkey] = d.get('feedback', '')
+                    st.text_area('Отзыв', key=fkey, height=110, label_visibility='collapsed',
+                                 placeholder='Короткий комментарий для студента. Попадёт в PDF.')
+                    r1, r2, r3 = st.columns([1.3, 1.2, 1.4])
+
+                    def gen_feedback():
+                        try:
+                            st.session_state[fkey] = core.write_feedback({**d, 'scores': new_scores,
+                                                                          'transcript': st.session_state[tkey]}, meta, grade_model)
+                        except Exception as exc:  # noqa: BLE001
+                            st.session_state[f'fberr{wid}'] = str(exc)
+
+                    r1.button('✨ Написать отзыв' if not st.session_state[fkey] else '✨ Переписать',
+                              on_click=gen_feedback, width='stretch')
+                    if st.session_state.pop(f'fberr{wid}', None):
+                        st.error('Не удалось написать отзыв')
+                    regrade_btn = r2.button('Пересчитать', help='Пересчитать баллы по расшифровке', width='stretch')
+                    if r3.button('PDF для студента', width='stretch', key=f'mkpdf{wid}'):
+                        item = {**d, 'scores': new_scores, 'transcript': st.session_state[tkey],
+                                'feedback': st.session_state[fkey], 'student': name, 'group': group}
+                        with st.spinner('Собираю PDF…'):
+                            st.session_state[f'pdf{wid}'] = export.to_pdf([(item, work.pages)], meta['name'])
+                    if st.session_state.get(f'pdf{wid}'):
+                        st.download_button('⬇ Скачать PDF', st.session_state[f'pdf{wid}'],
+                                           f"{meta['name']} — {name or d['name']}.pdf", 'application/pdf', type='primary')
+    transcript = st.session_state[tkey]
+
+    def save(**extra):
+        locked = name != d.get('student', '') or group != d.get('group', '') or d.get('student_locked', False)
+        work.update(transcript=transcript, scores=new_scores, student=name, group=group,
+                    feedback=st.session_state.get(f'fb{wid}', d.get('feedback', '')), student_locked=locked, **extra)
+
+    if confirm_btn:
+        if d['confirmed']:
+            save(confirmed=False)
+        else:
+            save(confirmed=True, confirmed_at=_dt.datetime.now().isoformat(timespec='seconds'))
+            rest = [x for x in ids[i + 1:] + ids[:i] if not core.Work(work.path.parent / x).load()['confirmed']]
+            if rest:
+                st.session_state.work = rest[0]
+        st.rerun()
+    if save_btn:
+        save()
+        st.toast('Сохранено')
+    if regrade_btn:
+        save()
+        with st.spinner('Оцениваю…'):
+            try:
+                res = core.grade(transcript, meta, grade_model)
+                res.pop('student'), res.pop('group')
+                st.session_state.pop(f'fb{wid}', None)
+                work.update(confirmed=False, **res)
+                for k in range(len(new_scores) + 10):
+                    st.session_state.pop(f'score_{wid}_{k}', None)
+            except Exception as exc:  # noqa: BLE001
+                st.error(str(exc))
+        st.rerun()
+
+# ---------- Ассистент по всем работам ----------
+elif section == 'Ассистент':
+    ready_d = [d for d in datas if d.get('transcript')]
+    if not ready_d:
+        st.info('Сначала обработайте работы — ассистент ищет по расшифровкам.')
+        st.stop()
+    chat_ui(meta.get('chat', []), lambda h: project.save({**project.load(), 'chat': h}), ready_d, 'project', 640,
+            ['Какие ошибки встречаются чаще всего?', 'У кого ответ без обоснования?',
+             'Какие работы стоит перепроверить в первую очередь?', 'Найди, кто использовал определение по Гейне'],
+            intro=f'Ассистент видит расшифровки и баллы всех {len(ready_d)} обработанных работ, эталон и критерии. '
+                  'Фото не отправляются — для вопросов по почерку откройте работу во вкладке «Проверка».')
+
+# ---------- Итоги ----------
+else:
+    if not works_all:
+        st.info('Работ пока нет.')
+        st.stop()
+    scored = [d for d in datas if d['scores']]
+    graded = [total(d)[0] for d in scored]
+    maxes = [total(d)[1] for d in scored]
+    doubts = sum(any(s.get('doubt') for s in d['scores']) for d in datas if not d['confirmed'])
+    kpis = [(f'{n_conf} из {len(datas)}', 'подтверждено'),
+            (f'{sum(graded) / len(graded):.1f}' if graded else '—', f'средний балл из {max(maxes):g}' if maxes else 'средний балл'),
+            (str(doubts), 'работ со спорными местами'),
+            (str(len({d.get("group") for d in datas if d.get("group")})), 'групп')]
+    for col, (v, l) in zip(st.columns(4), kpis):
+        col.markdown(f'<div class="kpi"><div class="v">{v}</div><div class="l">{l}</div></div>', unsafe_allow_html=True)
+    st.write('')
+
+    only_conf = st.toggle('Только подтверждённые', value=False, key='only_conf')
+    base = [d for d in scored if d['confirmed'] or not only_conf]
+    accent = '#C96442'
+    if base:
+        g1, g2 = st.columns(2, gap='large')
+        with g1:
+            st.markdown('#### Распределение баллов')
+            dist = pd.DataFrame({'Балл': [total(d)[0] for d in base]})
+            st.altair_chart(alt.Chart(dist).mark_bar(color=accent, cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+                            .encode(x=alt.X('Балл:O', title='Итоговый балл', axis=alt.Axis(labelAngle=0)),
+                                    y=alt.Y('count()', title='Работ'), tooltip=['Балл', 'count()'])
+                            .properties(height=240), width='stretch')
+        with g2:
+            st.markdown('#### Где теряют баллы')
+            crit = pd.DataFrame([{'Критерий': s['criterion'], 'Набрано, %': 100 * s['points'] / s['max']}
+                                 for d in base for s in d['scores'] if s['max']])
+            crit = (crit.groupby('Критерий')['Набрано, %'].agg(['mean', 'count']).reset_index()
+                    .rename(columns={'mean': 'Набрано, %', 'count': 'Работ'}).sort_values('Набрано, %').head(8))
+            st.altair_chart(alt.Chart(crit).mark_bar(color=accent, cornerRadiusEnd=3)
+                            .encode(y=alt.Y('Критерий:N', sort='x', title=None, axis=alt.Axis(labelLimit=260)),
+                                    x=alt.X('Набрано, %:Q', scale=alt.Scale(domain=[0, 100]), title='Средний % от максимума'),
+                                    tooltip=['Критерий', alt.Tooltip('Набрано, %:Q', format='.0f'), 'Работ'])
+                            .properties(height=240), width='stretch')
+        groups = pd.DataFrame([{'Группа': d.get('group') or '—', 'Балл': total(d)[0], 'Макс': total(d)[1]} for d in base])
+        if groups['Группа'].nunique() > 1:
+            st.markdown('#### Сравнение групп')
+            gstat = groups.groupby('Группа').agg(Средний=('Балл', 'mean'), Работ=('Балл', 'count')).reset_index()
+            st.altair_chart(alt.Chart(gstat).mark_bar(color=accent, cornerRadiusEnd=3)
+                            .encode(y=alt.Y('Группа:N', title=None), x=alt.X('Средний:Q', title='Средний балл'),
+                                    tooltip=['Группа', alt.Tooltip('Средний:Q', format='.1f'), 'Работ'])
+                            .properties(height=36 * len(gstat) + 30), width='stretch')
+
+    st.markdown('#### Таблица')
+    df = export.results_frame(datas)
+    st.dataframe(df.drop(columns=['Отзыв студенту']), width='stretch', hide_index=True)
+
+    e1, e2, e3, _ = st.columns([1.3, 1.6, 1.4, 2], vertical_alignment='center')
+    e1.download_button('⬇ Excel', export.to_excel(datas, meta['name']), f"{meta['name']}.xlsx",
+                       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', width='stretch')
+    with_photo = e3.checkbox('С фото работ', value=True, key='pdf_photo')
+    if e2.button('Собрать PDF всех работ', width='stretch'):
+        items = [(w.load(), w.pages) for w in works_all if w.load()['scores'] and (w.load()['confirmed'] or not only_conf)]
+        items.sort(key=lambda x: (x[0].get('group') or '', x[0].get('student') or ''))
+        with st.spinner(f'Собираю PDF: {len(items)} работ…'):
+            st.session_state.pdf_all = export.to_pdf(items, meta['name'], include_photo=with_photo)
+    if st.session_state.get('pdf_all'):
+        st.download_button('⬇ Скачать PDF', st.session_state.pdf_all, f"{meta['name']} — работы.pdf",
+                           'application/pdf', type='primary')
