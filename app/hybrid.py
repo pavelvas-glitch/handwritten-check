@@ -61,18 +61,49 @@ def _opencv_rows(ink: np.ndarray) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def edge_lines(ink: np.ndarray, w: int, h: int) -> np.ndarray:
+    """Маска кромок листа на «чернилах»: тонкие и длинные компоненты (вертикальные и горизонтальные)."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+    bw, bh, area = st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT], st[:, cv2.CC_STAT_AREA]
+    thick = area / np.maximum(1, np.maximum(bw, bh))  # средняя толщина
+    edge = ((bh > h * .12) & (bw < bh / 8) | (bw > w * .25) & (bh < bw / 12)) & (thick < 6)
+    edge[0] = False
+    return edge[lab]
+
+
+def merge_same_line(blocks: list[dict], w: int, gap: float = .04) -> list[dict]:
+    """Склеивает блоки на одной строке с небольшим горизонтальным промежутком."""
+    blocks = [dict(b) for b in blocks]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(blocks)):
+            for j in range(len(blocks)):
+                if i == j:
+                    continue
+                a, b = blocks[i]['bbox'], blocks[j]['bbox']
+                ov = min(a[3], b[3]) - max(a[1], b[1])
+                small_h = min(a[3] - a[1], b[3] - b[1])
+                dist = max(b[0] - a[2], a[0] - b[2])
+                if ov >= .5 * small_h and dist <= gap * w:
+                    blocks[i]['bbox'] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    blocks.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
+    return blocks
+
+
 def detect(original: Image.Image, ink_img: Image.Image) -> list[dict]:
     """Блоки [{'bbox': [x1,y1,x2,y2] px, 'source': 'DocLayout'|'OpenCV', 'label': ...}] в порядке чтения."""
-    rgb = np.asarray(original.convert('RGB'))
-    h, w = rgb.shape[:2]
-    paper = paper_mask(rgb)
-    gray = np.asarray(ink_img.convert('L').resize((w, h)))
-    gray = np.where(paper, gray, 255).astype(np.uint8)  # стол и края листа — белые
+    w, h = original.size
+    # работаем по «чернилам»: стол и тени там уже белые; остаются только кромки листа — тонкие длинные линии
+    gray = np.asarray(ink_img.convert('L').resize((w, h))).copy()
+    gray[edge_lines(gray < 155, w, h)] = 255
     page = Image.fromarray(gray).convert('RGB')
     ink = (gray < 155)
-    # для добавок OpenCV — лист с отступом от краёв: там тени и кромки стопки
-    m = max(8, w // 30)
-    inner = cv2.erode(paper.astype(np.uint8), np.ones((m, m), np.uint8)).astype(bool)
+    inner = np.ones_like(ink)
 
     res = _model().predict(page, imgsz=1024, conf=.25, device='cpu', verbose=False)[0]
     proposed = [((max(0, int(l)), max(0, int(t)), min(w, int(np.ceil(r))), min(h, int(np.ceil(b)))), res.names[int(c)])
@@ -96,24 +127,32 @@ def detect(original: Image.Image, ink_img: Image.Image) -> list[dict]:
         blocks.append({'bbox': [x, y, r, b], 'source': 'DocLayout', 'label': label})
         claimed[y:b, x:r] = True
 
-    missing = ink & base & ~claimed & ~printed
-    for x, y, r, b in rows:
-        m = missing[y:b, x:r].astype(np.uint8)
-        act = cv2.morphologyEx(np.uint8(m.sum(axis=1) >= 3)[:, None], cv2.MORPH_CLOSE, np.ones((13, 1), np.uint8)).ravel()
-        edges = np.flatnonzero(np.diff(np.r_[0, act, 0]))
-        for top, bottom in zip(edges[::2], edges[1::2]):
-            yy, xx = np.nonzero(m[top:bottom])
-            if xx.size < 35 or bottom - top < 8:
-                continue
-            bw, bh = int(xx.max() - xx.min()), int(bottom - top)
-            density = xx.size / max(1, bw * bh)
-            if bw < w * .05 or density < .02 or bh > h * .25:
-                continue
-            blocks.append({'bbox': [max(x, x + int(xx.min()) - 5), max(y, y + int(top) - 5),
-                                    min(r, x + int(xx.max()) + 6), min(b, y + int(bottom) + 5)],
-                           'source': 'OpenCV', 'label': 'handwritten'})
+    # добор: все чернила листа, не покрытые DocLayout и печатью, склеиваются в фрагменты
+    missing = (ink & inner & ~claimed & ~printed).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(missing)
+    keep = st[:, cv2.CC_STAT_AREA] >= 6  # пылинки и шум
+    keep[0] = False
+    missing = keep[lab].astype(np.uint8)
+    glue = cv2.dilate(missing, cv2.getStructuringElement(cv2.MORPH_RECT, (max(15, w // 45), max(5, h // 160))))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(glue)
+    for i in range(1, n):
+        x, y, bw, bh, _ = st[i]
+        ink_px = int(missing[y:y + bh, x:x + bw].sum())
+        if ink_px < 60 or (bw < w * .025 and bh < h * .025):
+            continue
+        ys, xs = np.nonzero(missing[y:y + bh, x:x + bw])
+        x1, y1, x2, y2 = x + int(xs.min()), y + int(ys.min()), x + int(xs.max()), y + int(ys.max())
+        cw, ch = x2 - x1 + 1, y2 - y1 + 1
+        near_edge = x1 < w * .05 or x2 > w * .95 or y1 < h * .03 or y2 > h * .97
+        density = ink_px / (cw * ch)
+        if density < .035 or (near_edge and (max(cw / ch, ch / cw) > 4 or (cw < w * .08 and ch < h * .06))):
+            continue  # кромки и тени стопки листов, пустые области
+        blocks.append({'bbox': [max(0, x1 - 6), max(0, y1 - 6), min(w, x2 + 7), min(h, y2 + 7)],
+                       'source': 'OpenCV', 'label': 'handwritten'})
 
     blocks = merge_overlapping(blocks)  # вложенные и пересекающиеся рамки — в одну
+    blocks = merge_same_line(blocks, w)  # куски одной строки (например «lim [» слева) — к соседнему блоку
+    blocks = merge_overlapping(blocks)
     # порядок чтения: строки по вертикальному перекрытию, внутри строки — слева направо
     blocks.sort(key=lambda bl: (bl['bbox'][1] + bl['bbox'][3]) / 2)
     lines: list[list[dict]] = []

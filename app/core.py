@@ -361,7 +361,7 @@ def clean_name(name: str) -> str:
     return re.sub(r'\s+', ' ', re.sub(r'\d+', '', name)).strip(' .,:')
 
 
-HEADER_LINE = re.compile(r'(ф\.?\s*и\.?\s*о\.?|^\s*групп[аы]\b|\bмкр\s*\d|<[^<>]{1,20}>)', re.I)
+HEADER_LINE = re.compile(r'(ф\.?\s*и\.?\s*о\.?|^\s*групп[аы]\b|\bмкр\s*\d|<[^<>]{1,20}>|^\W*пустой ответ\W*$)', re.I)
 
 
 def clean_block_text(text: str, header: dict | None = None) -> str:
@@ -400,6 +400,26 @@ def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
     return {'bbox': bbox, 'text': text, 'header': True}
 
 
+def dedupe_blocks(blocks: list[dict], sim: float = .8) -> list[dict]:
+    """Убирает из блока строки, почти дословно уже прочитанные в блоке выше (поля вырезки цепляют соседей)."""
+    import difflib
+    seen: list[str] = []
+    out = []
+    for b in blocks:
+        keep = []
+        for line in b['text'].split('\n'):
+            f = re.sub(r'(\\left|\\right|_\{?\\delta x\s*\\to\s*0\}?|[^0-9a-zа-яё])', '', line.lower())
+            if len(f) >= 8 and any(f == s_ or difflib.SequenceMatcher(None, f, s_).ratio() >= sim for s_ in seen):
+                continue
+            keep.append(line)
+            if len(f) >= 8:
+                seen.append(f)
+        text = '\n'.join(keep).strip()
+        if text:
+            out.append({**b, 'text': text})
+    return out
+
+
 def _flat(t: str) -> str:
     return re.sub(r'[^0-9a-zа-яё]', '', re.sub(r'\\[a-zA-Z]+', '', t.lower()))
 
@@ -422,13 +442,12 @@ def transcribe_blocks(work: Work, page: Path, model: str = OCR_MODEL) -> list[di
     if not boxes:
         return None
     W, H = original.size
-    paper = line_finder.paper_mask(np.asarray(original))
     crops_dir = work.path / 'crops'
     crops_dir.mkdir(exist_ok=True)
 
     def one(k_box):
         k, box = k_box
-        crop = hybrid.framed_crop(ink, (W, H), box, paper)
+        crop = hybrid.framed_crop(ink, (W, H), box)  # «чернила» уже чистые, маска листа съедала рукопись в тенях
         path = crops_dir / f'{page.stem}_{k:02d}.png'
         crop.save(path)
         try:
@@ -638,7 +657,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                 work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
                 raw = transcribe_blocks(work, page, ocr_model) or []
                 blocks = [{**b, 'text': clean_block_text(b['text'], d.get('header'))} for b in raw]
-                blocks = [b for b in blocks if b['text']]
+                blocks = dedupe_blocks([b for b in blocks if b['text']])
                 hb = header_block(raw, d.get('header')) if k == 0 else None
                 if hb:
                     blocks = [hb] + blocks
