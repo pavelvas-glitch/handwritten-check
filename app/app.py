@@ -64,8 +64,12 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
 .changed { font-size: .76rem; color: var(--run); margin-left: .5rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .progress { height: 3px; background: var(--soft); border-radius: 3px; overflow: hidden; margin: 0 0 .6rem; max-width: 280px; }
 .progress > div { height: 100%; background: var(--accent); }
-.st-key-sections { display: flex; justify-content: flex-end; }
-.st-key-sections > div { width: auto; margin-left: auto; padding-bottom: .9rem; }
+.st-key-sections { margin: .2rem 0 1rem; }
+.st-key-sections [data-testid="stButtonGroup"] { flex-wrap: wrap; }
+.st-key-toolbar, .st-key-filters { flex-wrap: wrap; row-gap: .5rem; }
+.st-key-filters [data-testid="stElementContainer"]:has(input) { margin-left: auto; }
+.st-key-toolbar [data-testid="stElementContainer"]:has([data-testid="stCheckbox"]) { margin-left: auto; }
+.st-key-toolbar button p, .st-key-toolbar label p { white-space: nowrap; }
 .st-key-photo img { max-width: none !important; }
 [data-testid="stChatMessage"] { background: transparent; padding: .4rem .2rem; }
 [class*="st-key-thumb_"] img { border-radius: .3rem; border: 1px solid var(--line); }
@@ -81,10 +85,12 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
 [class*="st-key-row_"] [data-testid="stElementContainer"] { margin: 0 !important; }
 [class*="st-key-row_"] [data-testid="stMarkdownContainer"] { margin: 0 !important; }
 [class*="st-key-row_"] [data-testid="stMarkdownContainer"] p { margin: 0; }
+[data-testid="stMarkdownContainer"]:has(.list-head) { margin-bottom: 0 !important; }
+
 .w-row, .list-head { display: grid; grid-template-columns: 32px minmax(0, 1fr) 72px 132px 72px 76px; align-items: center; column-gap: 16px; }
 .w-row { padding: 11px 10px; min-height: 58px; }
 .w-row.merge { grid-template-columns: minmax(0, 1fr) 72px 132px 72px; padding: 6px 0; }
-.list-head { padding: 0 10px .45rem; color: var(--faint); font-size: .68rem; text-transform: uppercase; letter-spacing: .07em;
+.list-head { padding: 0 10px .45rem; margin-bottom: 0; color: var(--faint); font-size: .68rem; text-transform: uppercase; letter-spacing: .07em;
              border-bottom: 1px solid var(--line); margin-top: .6rem; }
 .list-head span:nth-child(3), .w-var { text-align: center; }
 .list-head span:nth-child(5), .w-score { text-align: right; }
@@ -133,7 +139,16 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
 .kpi + .kpi { border-left: 1px solid var(--line); }
 .kpi .v { font-size: 1.6rem; font-weight: 600; line-height: 1.1; }
 .kpi .l { color: var(--muted); font-size: .8rem; margin-top: .2rem; }
-</style>
+/* ---- узкие экраны ---- */
+@media (max-width: 1280px) {
+  .w-row, .list-head { grid-template-columns: 32px minmax(0, 1fr) 56px 118px 64px; column-gap: 12px; }
+  .w-row.merge { grid-template-columns: minmax(0, 1fr) 56px 118px 64px; }
+  .open-hint, .list-head span:nth-child(6) { display: none; }
+}
+@media (max-width: 900px) {
+  .w-row, .list-head { grid-template-columns: 32px minmax(0, 1fr) 110px 60px; }
+  .w-var, .list-head span:nth-child(3) { display: none; }
+}</style>
 """, unsafe_allow_html=True)
 
 
@@ -348,16 +363,13 @@ works_all = project.works()
 datas = [w.load() for w in works_all]
 n_conf = sum(d['confirmed'] for d in datas)
 
-hl, hr = st.columns([1.3, 2], vertical_alignment='bottom')
-with hl:
-    st.title(meta['name'])
-    sub = f"{plural(len(datas), 'работа', 'работы', 'работ')} · подтверждено {n_conf}" if datas else 'Работ пока нет'
-    bar = (f'<div class="progress"><div style="width:{100 * n_conf / len(datas):.0f}%"></div></div>' if datas else '')
-    st.markdown(f'<div class="subtitle">{sub}</div>{bar}', unsafe_allow_html=True)
-with hr:
-    with st.container(key='sections'):
-        section = st.segmented_control('Раздел', ['Задание', 'Работы', 'Проверка', 'Итоги', 'Ассистент'],
-                                       key='section', default='Задание', label_visibility='collapsed') or 'Задание'
+st.title(meta['name'])
+sub = f"{plural(len(datas), 'работа', 'работы', 'работ')} · подтверждено {n_conf}" if datas else 'Работ пока нет'
+bar = (f'<div class="progress"><div style="width:{100 * n_conf / len(datas):.0f}%"></div></div>' if datas else '')
+st.markdown(f'<div class="subtitle">{sub}</div>{bar}', unsafe_allow_html=True)
+with st.container(key='sections'):
+    section = st.segmented_control('Раздел', ['Задание', 'Работы', 'Проверка', 'Итоги', 'Ассистент'],
+                                   key='section', default='Задание', label_visibility='collapsed') or 'Задание'
 
 # ---------- Задание ----------
 if section == 'Задание':
@@ -503,18 +515,18 @@ elif section == 'Работы':
     if works_all:
         todo = [w for w, d in zip(works_all, datas) if d['status'] in ('загружена', 'ошибка')]
         drafts = [w for w, d in zip(works_all, datas) if not d['confirmed'] and d['status'] == 'готов черновик']
-        b1, b2, b3, _, bm = st.columns([1.7, 1.2, 1.5, 1.6, 1.6], vertical_alignment='center')
-        run_new = b1.button(f'Обработать новые ({len(todo)})', type='primary', disabled=not todo, width='stretch')
-        regrade = b2.button('Переоценить', width='stretch', disabled=not drafts,
-                            help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
-        redo = b3.button('Распознать заново', width='stretch', disabled=not drafts,
-                         help='Повторить OCR и оценку для неподтверждённых работ')
-        merge_mode = bm.toggle('Склеить страницы', key='merge_mode',
-                               help='Если одна работа снята на несколько фото: отметьте их и объедините')
-        f1, f2 = st.columns([1.35, 1], vertical_alignment='center')
-        flt = f1.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Подтверждённые'], default='Все',
-                                   label_visibility='collapsed', key='flt') or 'Все'
-        query = f2.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed')
+        with st.container(horizontal=True, vertical_alignment='center', gap='small', key='toolbar'):
+            run_new = st.button(f'Обработать новые ({len(todo)})', type='primary', disabled=not todo, width='content')
+            regrade = st.button('Переоценить', width='content', disabled=not drafts,
+                                help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
+            redo = st.button('Распознать заново', width='content', disabled=not drafts,
+                             help='Повторить OCR и оценку для неподтверждённых работ')
+            merge_mode = st.toggle('Склеить страницы', key='merge_mode', width='content',
+                                   help='Если одна работа снята на несколько фото: отметьте их и объедините')
+        with st.container(horizontal=True, vertical_alignment='center', gap='small', key='filters'):
+            flt = st.segmented_control('Фильтр', ['Все', 'Черновики', 'Спорные', 'Подтверждённые'], default='Все',
+                                       label_visibility='collapsed', key='flt', width='content') or 'Все'
+            query = st.text_input('Поиск', placeholder='Поиск по ФИО или группе', label_visibility='collapsed', width=300)
         batch = todo if run_new else drafts if (regrade or redo) else []
         if batch:
             if not (meta.get('criteria') or meta.get('reference')):
@@ -629,7 +641,7 @@ elif section == 'Работы':
                         c4.button('Открыть', key=f'openb_{w.path.name}', on_click=open_work, args=(w.path.name,),
                                   disabled=not ready_, width='stretch')
                     else:
-                        hint = '<div class="open-hint">Открыть →</div>' if ready_ else '<div></div>'
+                        hint = f'<div class="open-hint">{"Открыть →" if ready_ else ""}</div>'
                         st.markdown(f'<div class="w-row"><div class="avatar">{escape(initials(d))}</div>{info}{hint}</div>',
                                     unsafe_allow_html=True)
                         # невидимая кнопка на всю строку: клик в любом месте открывает работу

@@ -28,4 +28,5 @@ toolbarMode = "viewer"
 
 [server]
 headless = true
-runOnSave = true
+runOnSave = false
+fileWatcherType = "none"
