@@ -783,7 +783,7 @@ elif section == 'Проверка':
         texts = d.get('page_transcripts') or [d['transcript']]
         dark = getattr(getattr(st.context, 'theme', None), 'type', 'light') == 'dark'
         components.html(sverka.html(img, blocks, dark, 740, texts[min(page_no, len(texts)) - 1] if texts else '',
-                                    d.get('header')),
+                                    d.get('header') if page_no == 1 else None),
                         height=760)
         e1, e2, e3, _ = st.columns([1.3, 1.5, 1.6, 2], vertical_alignment='center')
         editing = e1.toggle('Править строки', key=f'edit{wid}')

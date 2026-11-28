@@ -119,6 +119,27 @@ def _overlap(a, b, min_frac: float) -> bool:
     return ix * iy >= min_frac * max(small, 1e-12)
 
 
+def join_dedup(first: str, second: str, sim: float = .7) -> str:
+    """Склеивает тексты двух блоков, пропуская почти одинаковые строки (оставляет более полную)."""
+    import difflib
+    import re as _re
+    flat = lambda t: _re.sub(r'[^0-9a-zа-яё]', '', t.lower())
+    out: list[str] = []
+    for line in first.split('\n') + second.split('\n'):
+        f = flat(line)
+        if not f:
+            if out and out[-1].strip():
+                out.append(line)
+            continue
+        dup = next((i for i, o in enumerate(out) if flat(o) and (f in flat(o) or flat(o) in f or
+                    difflib.SequenceMatcher(None, f, flat(o)).ratio() >= sim)), None)
+        if dup is None:
+            out.append(line)
+        elif len(f) > len(flat(out[dup])):
+            out[dup] = line
+    return '\n'.join(out).strip()
+
+
 def merge_overlapping(items: list[dict], min_frac: float = .25, key: str = 'bbox') -> list[dict]:
     """Сливает пересекающиеся и вложенные рамки в одну общую, пока есть что сливать.
     Тексты (если есть): вложенный блок поглощается внешним, у пересекающихся — склеиваются сверху вниз."""
@@ -140,8 +161,7 @@ def merge_overlapping(items: list[dict], min_frac: float = .25, key: str = 'bbox
                         merged['text'] = ta if area(a) >= area(b) else tb
                     else:
                         first, second = (ta, tb) if a[1] <= b[1] else (tb, ta)
-                        merged['text'] = first if second.strip() in first else (second if first.strip() in second
-                                                                                else first + '\n' + second)
+                        merged['text'] = join_dedup(first, second)
                 items[i] = merged
                 items.pop(j)
                 changed = True

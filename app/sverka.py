@@ -25,12 +25,17 @@ def html(image: Path, blocks: list[dict], dark: bool, height: int = 760, fallbac
     def junk(b: dict) -> bool:  # крошечный блок, где модель ничего не прочла
         x1, y1, x2, y2 = b.get('bbox') or (0, 0, 1, 1)
         return b['text'].strip() in ('[неразборчиво]', '') and (x2 - x1) * (y2 - y1) < .01
-    from core import clean_block_text
-    blocks = [{**b, 'text': clean_block_text(b['text'], header)} for b in blocks]
+    from core import clean_block_text, header_block
+    has_head = any(b.get('header') for b in blocks)
+    hb = None if has_head else header_block(blocks, header)
+    blocks = [b if b.get('header') else {**b, 'text': clean_block_text(b['text'], header)} for b in blocks]
     blocks = [b for b in blocks if b['text'] and not junk(b)]
     from lines import merge_overlapping
-    blocks = sorted(merge_overlapping([b for b in blocks if b.get('bbox')]) + [b for b in blocks if not b.get('bbox')],
-                    key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
+    head = [b for b in blocks if b.get('header')] or ([hb] if hb else [])
+    body = [b for b in blocks if not b.get('header')]
+    body = sorted(merge_overlapping([b for b in body if b.get('bbox')]) + [b for b in body if not b.get('bbox')],
+                  key=lambda b: (b['bbox'][1] if b.get('bbox') else 9, b['bbox'][0] if b.get('bbox') else 0))
+    blocks = head + body
     data = json.dumps(blocks or [{'bbox': None, 'text': t} for t in fallback_text.split('\n') if t.strip()],
                       ensure_ascii=False)
     note = '' if blocks else ('<div class="note">Для этой работы нет координат строк — переобработайте её, '

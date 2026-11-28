@@ -373,13 +373,31 @@ def clean_block_text(text: str, header: dict | None = None) -> str:
         flat = _flat(line)
         if HEADER_LINE.search(line):
             continue
+        if cond and len(flat) >= 5 and flat in cond:
+            continue
         if cond and len(flat) >= 12 and (flat in cond or difflib.SequenceMatcher(None, flat, cond).find_longest_match(
                 0, len(flat), 0, len(cond)).size >= .8 * len(flat)):
             continue
         out.append(line)
     while out and not out[0].strip():
         out.pop(0)
-    return '\n'.join(out).strip()
+    return line_finder.join_dedup('\n'.join(out).strip(), '')
+
+
+def header_block(raw_blocks: list[dict], header: dict | None) -> dict | None:
+    """Шапка одним блоком в начале расшифровки: ФИО, группа и условие из отдельного чтения шапки.
+    Рамка — верхний блок, где модель встретила шапку или условие (для подсветки на фото)."""
+    h = header or {}
+    first = ' · '.join(x for x in [f"Ф.И.О. {h['name']}" if h.get('name') else '',
+                                   f"Группа {h['group']}" if h.get('group') else ''] if x)
+    text = '\n'.join(x for x in [first, h.get('condition', '')] if x)
+    if not text:
+        return None
+    cond = _flat(h.get('condition', ''))
+    hit = [b for b in raw_blocks if b.get('bbox') and (HEADER_LINE.search(b['text']) or
+                                                        (cond and len(_flat(b['text'])) >= 12 and _flat(b['text'])[:40] in cond))]
+    bbox = min(hit, key=lambda b: b['bbox'][1])['bbox'] if hit else None
+    return {'bbox': bbox, 'text': text, 'header': True}
 
 
 def _flat(t: str) -> str:
@@ -618,10 +636,12 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                     page_blocks.append(old_blocks[k] if k < len(old_blocks) else [])
                     continue
                 work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
-                blocks = transcribe_blocks(work, page, ocr_model)
-                for b in blocks or []:
-                    b['text'] = clean_block_text(b['text'], d.get('header'))
-                blocks = [b for b in blocks or [] if b['text']]
+                raw = transcribe_blocks(work, page, ocr_model) or []
+                blocks = [{**b, 'text': clean_block_text(b['text'], d.get('header'))} for b in raw]
+                blocks = [b for b in blocks if b['text']]
+                hb = header_block(raw, d.get('header')) if k == 0 else None
+                if hb:
+                    blocks = [hb] + blocks
                 if blocks:
                     page_blocks.append(blocks)
                     texts.append('\n'.join(b['text'] for b in blocks))
