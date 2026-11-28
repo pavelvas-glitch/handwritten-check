@@ -631,7 +631,7 @@ GRADE_V_PROMPT = """Ты помогаешь преподавателю пров�
 
 1. Найди в шапке ФИО студента и учебную группу (только шифр группы, например БТАДБ262).
 2. Определи вариант по условию в шапке работы или, если его нет, по содержанию решения. Если работа не подходит ни к одному варианту, верни variant = 0 и пустые scores.
-3. Оцени работу строго по критериям этого варианта: ровно столько пунктов и в том же порядке. Баллы — от 0 до максимума пункта, шаг 0.5 (если правила требуют целых — только целые). Не додумывай то, чего нет в расшифровке. Если вывод зависит от неразборчивого места или возможной ошибки распознавания, ставь doubt=true.
+3. Оцени работу строго по критериям этого варианта: ровно столько пунктов и в том же порядке. Итоговая шкала — 10 баллов: сумма максимумов всех пунктов равна 10. Баллы — от 0 до максимума пункта, шаг 0.5 (если правила требуют целых — только целые). Не додумывай то, чего нет в расшифровке. Если вывод зависит от неразборчивого места или возможной ошибки распознавания, ставь doubt=true.
 
 {rules}{variants}
 
@@ -696,6 +696,27 @@ def match_variant(condition: str, variants: list[dict]) -> int:
     return best + 1 if scores[best] >= .6 and scores[best] - second >= .15 else 0
 
 
+def to_ten(scores: list[dict], integer: bool = False) -> list[dict]:
+    """Оценка всегда по 10-балльной шкале: максимумы пунктов и баллы пропорционально приводятся к сумме 10."""
+    total = sum(float(x['max']) for x in scores)
+    if not scores or total <= 0 or abs(total - 10) < 1e-9:
+        return scores
+    k = 10 / total
+    rnd = (lambda v: float(round(v))) if integer else (lambda v: round(v * 2) / 2)
+    out = []
+    for x in scores:
+        mx = rnd(float(x['max']) * k) or (1.0 if integer else .5)
+        pts = min(mx, rnd(float(x['points']) * k))
+        ai = x.get('ai_points')
+        out.append({**x, 'max': mx, 'points': pts,
+                    **({'ai_points': min(mx, rnd(float(ai) * k))} if ai is not None else {})})
+    diff = 10 - sum(x['max'] for x in out)  # остаток округления — в самый крупный пункт
+    if out and abs(diff) > 1e-9:
+        big = max(range(len(out)), key=lambda i: out[i]['max'])
+        out[big]['max'] = max(out[big]['max'] + diff, out[big]['points'])
+    return out
+
+
 def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> dict:
     variants = meta['variants']
     if forced:
@@ -732,6 +753,7 @@ def grade_variants(transcript: str, meta: dict, model: str, forced: int = 0) -> 
         scores.append({'criterion': c['name'], 'max': mx, 'points': pts, 'ai_points': pts,
                        'comment': sc.get('comment', 'модель не оценила этот пункт'),
                        'evidence': sc.get('evidence', ''), 'doubt': bool(sc.get('doubt', j >= len(got)))})
+    scores = to_ten(scores, meta.get('integer_scores'))
     return {**base, 'variant': str(num), 'variant_no': num, 'variant_title': variants[num - 1]['title'],
             'scores': scores}
 
@@ -754,8 +776,27 @@ def grade(transcript: str, meta: dict, model: str = GRADE_MODEL, condition: str 
                        'comment': s.get('comment', ''), 'evidence': s.get('evidence', ''),
                        'doubt': bool(s.get('doubt'))})
     student = data.get('student') or {}
+    scores = to_ten(scores, meta.get('integer_scores'))
     return {'scores': scores, 'summary': data.get('summary', ''), 'feedback': data.get('feedback', ''), 'variant': str(data.get('variant') or '').strip(),
             'student': (student.get('name') or '').strip(), 'group': re.sub(r'\s*(МКР|КР|ДЗ)\s*\d+.*$', '', student.get('group') or '', flags=re.I).strip()}
+
+
+class Cancelled(Exception):
+    """Обработку работы отменил преподаватель."""
+
+
+_CANCEL: set[str] = set()
+
+
+def _check(work: Work) -> None:
+    if str(work.path) in _CANCEL:
+        raise Cancelled()
+
+
+def _step(work: Work, status: str) -> None:
+    """Точка отмены между шагами обработки + новый статус."""
+    _check(work)
+    work.update(status=status)
 
 
 def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = OCR_MODEL,
@@ -764,10 +805,10 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
     try:
         d = work.load()
         if redo_ocr or not all(work.ink(p_).exists() and work.flat(p_).exists() for p_ in work.pages):
-            work.update(status='предобработка')
+            _step(work, 'предобработка')
             preprocess(work, force=redo_ocr)
         if redo_ocr or not d.get('transcript'):
-            work.update(status='распознавание')
+            _step(work, 'распознавание')
             old = d.get('page_transcripts') or []
             old_blocks = d.get('page_blocks') or []
             if redo_ocr:
@@ -778,7 +819,7 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
                     texts.append(old[k])
                     page_blocks.append(old_blocks[k] if k < len(old_blocks) else [])
                     continue
-                work.update(status=f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
+                _step(work, f'распознавание {k + 1}/{len(work.pages)}' if len(work.pages) > 1 else 'распознавание')
                 raw = recognize_page(work, page, ocr_model, d, first=(k == 0))
                 blocks = [{**b, 'text': clean_block_text(b['text'], d.get('header'))} for b in raw]
                 blocks = [b for b in blocks if b['text']]  # без дедупликации: студенты сами повторяют строки
@@ -795,10 +836,10 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
             work.update(transcript=text, transcript_ocr=text, page_transcripts=texts, page_blocks=page_blocks)
         d = work.load()
         if not d.get('header'):
-            work.update(status='шапка')
+            _step(work, 'шапка')
             d['header'] = read_header(work.ink(work.pages[0]), ocr_model)
             work.update(header=d['header'])
-        work.update(status='оценивание')
+        _step(work, 'оценивание')
         h = d['header']
         head = (f"[Шапка работы, прочитана отдельно по фото: ФИО: {h.get('name') or '—'}; группа: {h.get('group') or '—'}; "
                 f"условие: {h.get('condition') or '—'}]\n\n")
@@ -810,9 +851,14 @@ def process(work: Work, meta: dict, use_enhanced: bool = True, ocr_model: str = 
         old = work.load()
         if old.get('student_locked'):  # ФИО правил преподаватель
             result.pop('student'); result.pop('group')
+        _check(work)
         work.update(status='готов черновик', error='', confirmed=False, **result)
+    except Cancelled:
+        work.update(status='отменена', error='')
     except Exception as exc:  # noqa: BLE001
         work.update(status='ошибка', error=str(exc))
+    finally:
+        _CANCEL.discard(str(work.path))
 
 
 # ---------- обрезка по листу ----------
@@ -893,6 +939,33 @@ def enqueue(work: Work, meta: dict, **kw) -> None:
         return
     work.update(status='в очереди', error='')
     _JOBS[key] = _POOL.submit(process, work, meta, **kw)
+
+
+def cancel(work: Work) -> None:
+    """Отменить обработку: из очереди снимается сразу, идущая — останавливается на ближайшем шаге."""
+    key = str(work.path)
+    job = _JOBS.get(key)
+    if job is None or job.done():
+        return
+    if job.cancel():  # ещё не начиналась
+        work.update(status='отменена', error='')
+    else:
+        _CANCEL.add(key)
+        work.update(status='отменяется')
+
+
+def cancel_all(works: list[Work]) -> int:
+    n = 0
+    for w in works:
+        if str(w.path) in _JOBS and not _JOBS[str(w.path)].done():
+            cancel(w)
+            n += 1
+    return n
+
+
+def is_busy(work: Work) -> bool:
+    job = _JOBS.get(str(work.path))
+    return job is not None and not job.done()
 
 
 def busy(works: list[Work]) -> int:

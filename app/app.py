@@ -98,6 +98,9 @@ section[data-testid="stSidebar"] [data-testid="stExpander"] summary p { font-siz
   max-width: none !important; z-index: 3; margin: 0 !important; }
 [class*="st-key-open_"] > div, [class*="st-key-open_"] button { width: 100% !important; height: 100% !important; }
 [class*="st-key-open_"] button { opacity: 0; cursor: pointer; }
+[class*="st-key-cancel_"] { position: absolute !important; right: 10px; top: 50%; transform: translateY(-50%);
+  width: auto !important; z-index: 4; margin: 0 !important; }
+[class*="st-key-cancel_"] button { min-height: 0; padding: .2rem .7rem; font-size: .8rem; }
 .open-hint { text-align: right; color: var(--faint); font-size: .84rem; white-space: nowrap; }
 [class*="st-key-row_"]:hover .open-hint { color: var(--accent); }
 .w-main { min-width: 0; }
@@ -178,6 +181,8 @@ def pill(d: dict) -> str:
         return '<span class="st err">Ошибка</span>'
     if d['status'] == 'загружена':
         return '<span class="st">Не обработана</span>'
+    if d['status'] == 'отменена':
+        return '<span class="st">Отменена</span>'
     return f'<span class="st run">{escape(d["status"].capitalize())}</span>'
 
 
@@ -532,7 +537,11 @@ elif section == 'Работы':
                 st.rerun()
 
     if works_all:
-        todo = [w for w, d in zip(works_all, datas) if d['status'] in ('загружена', 'ошибка')]
+        IDLE = ('загружена', 'ошибка', 'отменена', 'готов черновик')
+        # к обработке: новые, с ошибкой, отменённые и «зависшие» (статус обработки, но задачи нет — например, после перезапуска)
+        todo = [w for w, d in zip(works_all, datas)
+                if d['status'] in ('загружена', 'ошибка', 'отменена') or (d['status'] not in IDLE and not core.is_busy(w))]
+        running = [w for w in works_all if core.is_busy(w)]
         drafts = [w for w, d in zip(works_all, datas) if not d['confirmed'] and d['status'] == 'готов черновик']
         ready_crit = core.has_teacher_criteria(meta)
         if not ready_crit:
@@ -545,6 +554,11 @@ elif section == 'Работы':
                                 help='Пересчитать баллы неподтверждённых работ без повторного распознавания')
             redo = st.button('Распознать заново', width='content', disabled=not drafts or not ready_crit,
                              help='Повторить OCR и оценку для неподтверждённых работ')
+            if running and st.button(f'Отменить всё ({len(running)})', width='content', key='cancel_all',
+                                     help='Снять из очереди и остановить идущую обработку'):
+                core.cancel_all(running)
+                st.toast('Обработка отменяется')
+                st.rerun()
             merge_mode = st.toggle('Склеить страницы', key='merge_mode', width='content',
                                    help='Если одна работа снята на несколько фото: отметьте их и объедините')
         with st.container(horizontal=True, vertical_alignment='center', gap='small', key='filters'):
@@ -672,6 +686,9 @@ elif section == 'Работы':
                         if ready_ and st.button('Открыть', key=f'open_{w.path.name}', on_click=open_work,
                                                 args=(w.path.name,)):
                             st.rerun(scope='app')
+                        if core.is_busy(w) and d['status'] != 'отменяется':
+                            st.button('Отменить', key=f'cancel_{w.path.name}', on_click=core.cancel, args=(w,),
+                                      help='Остановить обработку этой работы')
                 if merge_mode and st.session_state.get('section') == 'Проверка':
                     st.rerun(scope='app')
             if not shown:
