@@ -343,7 +343,7 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
     with left:
         with st.container(height=760, border=True, key='photo'):
             st.image(str(img), width='stretch')
-    with right:
+    with right, st.container(height=760, border=True, key='appeal_right'):
         total_before = sum(s_['points'] for s_ in d['scores'])
         new_vals, reasons = [], []
         for k, (s_, it) in enumerate(zip(d['scores'], items), 1):
