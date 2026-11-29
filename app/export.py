@@ -280,3 +280,102 @@ def appeals_excel(datas: list[dict], title: str) -> bytes:
             ws.column_dimensions[get_column_letter(i)].width = 40 if col in ('Пункт', 'Причина', 'Комментарий') else 14
         ws.oddHeader.center.text = f'{title} — протокол апелляций'
     return buf.getvalue()
+
+
+# ---------- лист разбора критериев для апелляции (выдаётся на руки и возвращается) ----------
+
+RETURN_NOTE = 'Лист выдаётся на время апелляции и подлежит обязательному возврату преподавателю.'
+
+
+class _ReturnDoc(Doc):
+    def footer(self):
+        self.set_y(-12)
+        self.set_font('U', size=8)
+        self.set_text_color(160, 40, 30)
+        self.cell(0, 5, f'{RETURN_NOTE}  Стр. {self.page_no()}', align='C')
+
+
+def _wrap_rich(text: str, limit: int = 88) -> list[str]:
+    """Режет абзац с формулами $…$ на строки: формулы не разрываются, длина оценивается по видимым символам."""
+    tokens = re.findall(r'\$[^$]+\$|\S+', text)
+    vis = lambda t: max(1, int(len(re.sub(r'\\[a-zA-Z]+|[{}^_$]', '', t)) * 1.1)) if t.startswith('$') else len(t)
+    lines, cur, n = [], [], 0
+    for t in tokens:
+        if cur and n + 1 + vis(t) > limit:
+            lines.append(' '.join(cur))
+            cur, n = [], 0
+        cur.append(t)
+        n += vis(t) + (1 if n else 0)
+    if cur:
+        lines.append(' '.join(cur))
+    return lines
+
+
+def rich_para(doc: Doc, text: str, size: float = 10.5) -> None:
+    """Абзац: без формул — обычным текстом, с формулами — построчно картинками matplotlib."""
+    if '$' not in text:
+        doc.para(text, size)
+        return
+    for line in _wrap_rich(text):
+        img = render_line(line) if '$' in line else None
+        if img is None:
+            doc.para(line.replace('$', ''), size)
+            continue
+        w = min(174, img.width / 200 * 25.4)
+        hgt = img.height / img.width * w
+        if doc.get_y() + hgt > doc.h - 18:
+            doc.add_page()
+        doc.image(img, x=18, w=w)
+
+
+def appeal_sheet_pdf(d: dict, explain: list[dict], title: str, date: str) -> bytes:
+    """Разбор критериев по работе: что нужно для полного балла, за что часть, почему снято. С пометкой о возврате."""
+    doc = _ReturnDoc()
+    doc.set_auto_page_break(True, 18)
+    doc.set_title(f'{title} — разбор критериев')
+    doc.add_page()
+    doc.set_draw_color(*ACCENT)
+    doc.set_line_width(.8)
+    doc.line(18, 12, 60, 12)
+    doc.para(f'Апелляция · {title} · {date}', 9, (115, 114, 108))
+    doc.heading(d.get('student') or d['name'], 17)
+    total, mx = submitted_total(d.get('scores', []))
+    sub = ' · '.join(x for x in [f"Группа {d['group']}" if d.get('group') else '',
+                                f"вариант {d['variant']}" if d.get('variant') else '',
+                                f'итог {total:g} из {mx:g}'.replace('.', ',')] if x)
+    doc.para(sub, 11, (60, 60, 58))
+    doc.ln(3)
+    doc.set_fill_color(252, 236, 230)
+    doc.set_font('U', size=10)
+    doc.set_text_color(150, 35, 25)
+    doc.multi_cell(0, 5.2, RETURN_NOTE + ' Копировать и фотографировать лист нельзя.', fill=True, padding=3, align='L',
+                   new_x='LMARGIN', new_y='NEXT')
+    doc.ln(4)
+    for k, s in enumerate(d.get('scores', []), 1):
+        ex = explain[k - 1] if k - 1 < len(explain) else {}
+        if doc.get_y() > doc.h - 50:
+            doc.add_page()
+        doc.set_draw_color(215, 212, 202)
+        doc.set_line_width(.2)
+        doc.line(18, doc.get_y(), 192, doc.get_y())
+        doc.ln(2)
+        doc.heading(f"{k}. {s['criterion']} — " + f"{s['points']:g} из {s['max']:g}".replace('.', ','), 12.5)
+        for label, text in (('Для полного балла', ex.get('full', '')), ('Частично', ex.get('partial', '')),
+                            ('Почему снято', s.get('comment', '') if s['points'] < s['max'] else '')):
+            if text:
+                doc.para(label, 9, (115, 114, 108))
+                rich_para(doc, text)
+                doc.ln(1.5)
+        doc.ln(2)
+    if doc.get_y() > doc.h - 45:
+        doc.add_page()
+    doc.ln(4)
+    doc.set_draw_color(*ACCENT)
+    doc.set_line_width(.4)
+    doc.line(18, doc.get_y(), 192, doc.get_y())
+    doc.ln(4)
+    for line in ('Выдан: ____________   Возвращён: ____________',
+                 'Подпись студента: ____________________   Подпись преподавателя: ____________________'):
+        doc.para(line, 10.5)
+        doc.ln(4)
+    return bytes(doc.output())

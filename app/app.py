@@ -422,6 +422,13 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
                     b3_.download_button('Лист проверки (PDF)', export.check_sheets_pdf(
                         [(d, {**pub, 'items': items_now})], meta['name'], _dt3.date.today().strftime('%d.%m.%Y')),
                         f"Лист проверки — {d.get('student') or d['name']}.pdf", 'application/pdf', key=f'pubpdf{wid}')
+        if ex_items:
+            import datetime as _dt4
+            st.download_button('Скачать разбор критериев (PDF)', export.appeal_sheet_pdf(
+                d, ex_items, meta['name'], _dt4.date.today().strftime('%d.%m.%Y')),
+                f"Разбор критериев — {d.get('student') or d['name']}.pdf", 'application/pdf', key=f'expdf{wid}',
+                width='stretch', help='Всё из этой колонки: критерии, что нужно для полного балла, почему снято. '
+                                      'На листе пометка об обязательном возврате и строки для подписей.')
         with st.expander('Эталон'):
             ref_panel()
             if ex_items and st.button('Расписать критерии заново', key=f'exre{wid}'):
