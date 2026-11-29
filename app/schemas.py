@@ -75,3 +75,17 @@ class GradeFree(_Strict):
     scores: list[Score]
     summary: str
     feedback: str
+
+
+# ---------- лист проверки для студента ----------
+
+class PublicItem(_Strict):
+    n: int
+    name: str
+    comment: str
+
+
+class PublicView(_Strict):
+    """Обезличенный вид проверки: без условия, формул и выкладок."""
+    items: list[PublicItem]
+    feedback: str

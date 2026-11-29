@@ -205,3 +205,78 @@ def to_pdf(items: list[tuple[dict, list[Path]]], title: str, include_photo: bool
     for d, pages in items:
         work_pages(doc, title, d, pages, include_photo)
     return bytes(doc.output())
+
+
+# ---------- лист проверки для студента и протокол апелляций ----------
+
+def check_sheets_pdf(items: list[tuple[dict, dict]], title: str, date: str) -> bytes:
+    """Листы проверки: по странице на студента. Только обезличенные формулировки — без условия, формул, фото."""
+    doc = Doc()
+    doc.set_title(f'{title} — листы проверки')
+    for d, pub in items:
+        doc.add_page()
+        doc.set_draw_color(*ACCENT)
+        doc.set_line_width(.8)
+        doc.line(18, 12, 60, 12)
+        doc.para(f'Лист проверки · {title} · {date}', 9, (115, 114, 108))
+        doc.heading(d.get('student') or d['name'], 17)
+        total = sum(i['points'] for i in pub['items'])
+        mx = sum(i['max'] for i in pub['items'])
+        sub = ' · '.join(x for x in [f"Группа {d['group']}" if d.get('group') else '',
+                                    f"вариант {d['variant']}" if d.get('variant') else '',
+                                    f'итог {total:g} из {mx:g}'.replace('.', ',')] if x)
+        doc.para(sub, 11, (60, 60, 58))
+        doc.ln(4)
+        doc.set_draw_color(215, 212, 202)
+        doc.set_line_width(.2)
+        doc.set_font('U', size=10)
+        with doc.table(col_widths=(10, 128, 36), line_height=5.4, text_align=('CENTER', 'LEFT', 'CENTER'),
+                       borders_layout='HORIZONTAL_LINES') as t:
+            head = t.row()
+            for x in ('№', 'Что оценивалось', 'Балл'):
+                head.cell(x)
+            for k, i in enumerate(pub['items'], 1):
+                r = t.row()
+                r.cell(str(k))
+                r.cell(i['name'] + (f"\n{i['comment']}" if i.get('comment') else ''))
+                r.cell(f"{i['points']:g} / {i['max']:g}".replace('.', ','))
+        doc.ln(5)
+        if pub.get('feedback'):
+            doc.set_fill_color(245, 243, 236)
+            doc.set_font('U', size=10.5)
+            doc.set_text_color(40, 40, 38)
+            doc.multi_cell(0, 5.4, 'Отзыв: ' + pub['feedback'], fill=True, padding=3, new_x='LMARGIN', new_y='NEXT')
+            doc.ln(3)
+        for a in d.get('appeals') or []:
+            doc.para(f"Апелляция {a['date'][:10]}: оценка {a['result']} "
+                     f"({a['before']:g} → {a['after']:g}).".replace('.0 ', ' '), 10, (60, 60, 58))
+    return bytes(doc.output())
+
+
+def appeals_excel(datas: list[dict], title: str) -> bytes:
+    """Протокол апелляций: по строке на изменение (или «без изменений»)."""
+    rows = []
+    for d in datas:
+        for a in d.get('appeals') or []:
+            base = {'ФИО': d.get('student') or d['name'], 'Группа': d.get('group') or '',
+                    'Дата': a['date'].replace('T', ' '), 'Было': a['before'], 'Стало': a['after'],
+                    'Итог апелляции': a['result'], 'Комментарий': a.get('note', '')}
+            if a['changes']:
+                for c in a['changes']:
+                    rows.append({**base, 'Пункт': f"{c['n']}. {c['criterion']}", 'Балл был': c['from'],
+                                 'Балл стал': c['to'], 'Причина': c['reason'], 'Подпись': ''})
+            else:
+                rows.append({**base, 'Пункт': '—', 'Балл был': '', 'Балл стал': '', 'Причина': '', 'Подпись': ''})
+    df = pd.DataFrame(rows, columns=['ФИО', 'Группа', 'Дата', 'Было', 'Стало', 'Итог апелляции', 'Пункт',
+                                     'Балл был', 'Балл стал', 'Причина', 'Комментарий', 'Подпись'])
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine='openpyxl') as xw:
+        df.to_excel(xw, sheet_name='Апелляции', index=False)
+        ws = xw.sheets['Апелляции']
+        for c in ws[1]:
+            c.font = Font(bold=True)
+            c.fill = PatternFill('solid', fgColor='F0EEE6')
+        for i, col in enumerate(df.columns, 1):
+            ws.column_dimensions[get_column_letter(i)].width = 40 if col in ('Пункт', 'Причина', 'Комментарий') else 14
+        ws.oddHeader.center.text = f'{title} — протокол апелляций'
+    return buf.getvalue()

@@ -1227,3 +1227,114 @@ def absent_students(project: Project) -> list[dict]:
     roster = project.load().get('roster') or []
     taken = {(w.load().get('student') or '').strip().lower() for w in project.works()}
     return [r for r in roster if r['name'].strip().lower() not in taken]
+
+
+# ---------- для студента: лист проверки и апелляция ----------
+
+PUBLIC_PROMPT = """Ты готовишь лист проверки контрольной для студента. Работу и задание студенту выдавать НЕЛЬЗЯ: по листу нельзя восстановить условие, формулы, числа и ход решения.
+
+Перепиши каждый пункт оценки:
+• name — обобщённое название пункта, что проверялось (например «Итоговый ответ», «Обоснование выбора корня», «Применение известного предела»). Без формул, чисел, обозначений переменных и функций из задачи.
+• comment — коротко, почему снят балл (если пункт набран полностью — пустая строка). Тоже без формул, чисел и конкретики задачи: «не обосновано применение известного предела», «ошибка в итоговой записи ответа».
+• feedback — отзыв студенту на «вы», 1–3 предложения, по тем же правилам.
+Никаких знаков $, LaTeX, математических выражений, чисел из условия.
+
+ЗАПРЕЩЁННЫЙ КОНТЕКСТ (не упоминать):
+Условие: {condition}
+Эталон: {reference}
+
+Пункты оценки (n — номер):
+{items}
+
+Отзыв проверяющего: {feedback}
+
+Верни только JSON: {{"items": [{{"n": 1, "name": "...", "comment": "..."}}], "feedback": "..."}}"""
+
+
+def _forbidden(work_d: dict, meta: dict) -> tuple[str, str]:
+    cond = (work_d.get('header') or {}).get('condition', '')
+    ref = ''
+    variants = meta.get('variants') or []
+    if work_d.get('variant_no') and work_d['variant_no'] <= len(variants):
+        v = variants[work_d['variant_no'] - 1]
+        cond = cond or v.get('condition', '')
+        ref = v.get('reference', '')
+    return cond, ref or meta.get('reference', '')
+
+
+def leak_check(texts: list[str], work_d: dict, meta: dict) -> list[str]:
+    """Что в тексте для студента выдаёт задание: формулы, числа из условия/эталона, совпадающие фразы."""
+    cond, ref = _forbidden(work_d, meta)
+    src = cond + ' ' + ref
+    flat_src = _flat(src)
+    nums = {n for n in re.findall(r'\d+(?:[.,]\d+)?', src) if len(n.replace(',', '').replace('.', '')) >= 2}
+    hits = []
+    for t in texts:
+        if not t:
+            continue
+        if '$' in t or re.search(r'\\[a-zA-Z]+|[\^_]\{|\b[a-z]\s*[=<>≠]\s*\S', t):
+            hits.append(f'формула: «{t[:60]}»')
+        for n in re.findall(r'\d+(?:[.,]\d+)?', t):
+            if n in nums:
+                hits.append(f'число из условия «{n}»: «{t[:60]}»')
+        f = _flat(t)
+        for i in range(0, max(0, len(f) - 18)):  # кусок от 18 букв подряд, как в условии/эталоне
+            if f[i:i + 18] in flat_src:
+                hits.append(f'фраза из условия/эталона: «{t[:60]}»')
+                break
+    return list(dict.fromkeys(hits))
+
+
+def public_view(work: Work, meta: dict, model: str = GRADE_MODEL, force: bool = False) -> dict:
+    """Обезличенный вид проверки для студента (кэшируется, пересчитывается при изменении баллов)."""
+    from schemas import PublicView
+    d = work.load()
+    key = json.dumps([[s['criterion'], s['points'], s['max'], s.get('comment', '')] for s in d['scores']]
+                     + [d.get('feedback', '')], ensure_ascii=False)
+    cached = d.get('public') or {}
+    if not force and cached.get('key') == key:
+        return cached
+    cond, ref = _forbidden(d, meta)
+    items = '\n'.join(f"{k}. {s['criterion']} — {fmt_pts(s['points'])} из {fmt_pts(s['max'])}. {s.get('comment', '')}"
+                      for k, s in enumerate(d['scores'], 1))
+    res = chat_json(model, [{'type': 'text', 'text': PUBLIC_PROMPT.format(
+        condition=cond or '—', reference=ref or '—', items=items, feedback=d.get('feedback') or '—')}],
+        PublicView, max_tokens=3000, reasoning='low')
+    by_n = {it.n: it for it in res.items}
+    out_items = []
+    for k, s in enumerate(d['scores'], 1):
+        it = by_n.get(k)
+        out_items.append({'name': (it.name if it else f'Пункт {k}').strip(),
+                          'comment': (it.comment if it and s['points'] < s['max'] else '').strip(),
+                          'points': s['points'], 'max': s['max']})
+    pub = {'key': key, 'items': out_items, 'feedback': res.feedback.strip()}
+    pub['leaks'] = leak_check([i['name'] for i in out_items] + [i['comment'] for i in out_items] + [pub['feedback']], d, meta)
+    work.update(public=pub)
+    return pub
+
+
+def save_public(work: Work, meta: dict, items: list[dict], feedback: str) -> dict:
+    """Ручная правка листа преподавателем + повторная проверка на утечку."""
+    d = work.load()
+    pub = {**(d.get('public') or {}), 'items': items, 'feedback': feedback}
+    pub['leaks'] = leak_check([i['name'] for i in items] + [i['comment'] for i in items] + [feedback], d, meta)
+    work.update(public=pub)
+    return pub
+
+
+def fmt_pts(x: float) -> str:
+    return f'{x:g}'.replace('.', ',')
+
+
+def record_appeal(work: Work, changes: list[dict], note: str = '') -> dict:
+    """Фиксирует апелляцию: что изменилось, почему, когда. История не удаляется."""
+    d = work.load()
+    before = sum(s['points'] for s in d['scores'])
+    scores = [dict(s) for s in d['scores']]
+    for ch in changes:
+        scores[ch['n'] - 1]['points'] = ch['to']
+    after = sum(s['points'] for s in scores)
+    entry = {'date': datetime.now().isoformat(timespec='minutes'), 'before': before, 'after': after,
+             'changes': [{**ch, 'criterion': d['scores'][ch['n'] - 1]['criterion']} for ch in changes], 'note': note,
+             'result': 'изменена' if changes else 'сохранена'}
+    return work.update(scores=scores, appeals=(d.get('appeals') or []) + [entry])

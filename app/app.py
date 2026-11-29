@@ -315,6 +315,111 @@ def chat_ui(history: list, save, works: list[dict], key: str, height: int,
         st.rerun()
 
 
+def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
+    """Экран для очной апелляции: работа студента, баллы по пунктам в формулировках для студента,
+    изменение балла с обязательной причиной, история. Без эталона, расшифровки и ассистента."""
+    st.markdown('<div class="muted" style="margin:-.2rem 0 .6rem">Режим показа студенту: эталон, расшифровка и '
+                'ассистент скрыты. Пункты — в формулировках для студента, без условия и формул.</div>',
+                unsafe_allow_html=True)
+    if not d['scores']:
+        st.info('У работы пока нет оценки.')
+        return
+    pub = d.get('public') or {}
+    if len(pub.get('items') or []) != len(d['scores']):
+        if st.button('Подготовить вид для студента', type='primary', key=f'pubgen{wid}',
+                     help='ИИ переформулирует пункты и комментарии без условия, формул и чисел'):
+            with st.spinner('Готовлю формулировки для студента…'):
+                try:
+                    core.public_view(work, meta, grade_model)
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f'Не удалось подготовить формулировки: {exc}')
+        st.caption('Пока показаны только внутренние названия пунктов, комментарии скрыты: в них могут быть формулы из задания.')
+        items = [{'name': s_['criterion'], 'comment': '', 'points': s_['points'], 'max': s_['max']}
+                 for s_ in d['scores']]
+    else:
+        items = pub['items']
+        if pub.get('leaks'):
+            st.warning('Возможна утечка задания в формулировках: ' + '; '.join(pub['leaks'][:3]))
+    left, right = st.columns([1.1, 1], gap='large')
+    with left:
+        with st.container(height=760, border=True, key='photo'):
+            st.image(str(img), width='stretch')
+    with right:
+        total_before = sum(s_['points'] for s_ in d['scores'])
+        new_vals, reasons = [], []
+        for k, (s_, it) in enumerate(zip(d['scores'], items), 1):
+            with st.container(key=f'crit_ap_{wid}_{k}'):
+                a, b = st.columns([4, 1.3], vertical_alignment='center')
+                a.markdown(f"**{k}. {escape(it['name'])}**")
+                if it.get('comment') and s_['points'] < s_['max']:
+                    a.markdown(f'<div class="crit-comment">{escape(it["comment"])}</div>', unsafe_allow_html=True)
+                v = b.number_input(f'из {fmt(s_["max"])}', 0.0, float(s_['max']), float(s_['points']), .5,
+                                   format='%g', key=f'ap_{wid}_{k}')
+                new_vals.append(v)
+                r = ''
+                if abs(v - s_['points']) > 1e-9:
+                    r = st.text_input('Причина изменения', key=f'apr_{wid}_{k}',
+                                      placeholder='например: обоснование есть в строке 9')
+                reasons.append(r)
+        total_after = sum(new_vals)
+        st.markdown(f'<div class="score-big" style="text-align:left;margin:.6rem 0">{fmt(total_before)}'
+                    + (f' → {fmt(total_after)}' if abs(total_after - total_before) > 1e-9 else '')
+                    + '<small> / 10</small></div>', unsafe_allow_html=True)
+        changes = [{'n': k, 'from': s_['points'], 'to': v, 'reason': r.strip()}
+                   for k, (s_, v, r) in enumerate(zip(d['scores'], new_vals, reasons), 1) if abs(v - s_['points']) > 1e-9]
+        note = st.text_input('Комментарий к апелляции (необязательно)', key=f'apnote{wid}')
+        if st.button('Завершить апелляцию', type='primary', key=f'apdone{wid}',
+                     help='Зафиксировать итог: оценка сохранена или изменена, с причинами'):
+            if any(not ch['reason'] for ch in changes):
+                st.error('Для каждого изменённого балла нужна причина.')
+            else:
+                core.record_appeal(work, changes, note)
+                for k in range(1, len(d['scores']) + 1):
+                    for key in (f'ap_{wid}_{k}', f'apr_{wid}_{k}', f'score_{wid}_{k}'):
+                        st.session_state.pop(key, None)
+                st.session_state.pop(f'apnote{wid}', None)
+                st.toast('Апелляция зафиксирована')
+                st.rerun()
+        if pub.get('items') and len(pub['items']) == len(d['scores']):
+            with st.expander('Лист проверки для студента: формулировки' + (' · есть подозрение на утечку' if pub.get('leaks') else '')):
+                ed = []
+                for k, it in enumerate(pub['items'], 1):
+                    n_ = st.text_input(f'Пункт {k}', it['name'], key=f'pubn_{wid}_{k}')
+                    c_ = st.text_input(f'Комментарий {k}', it.get('comment', ''), key=f'pubc_{wid}_{k}',
+                                       label_visibility='collapsed', placeholder='без комментария')
+                    ed.append({**it, 'name': n_, 'comment': c_})
+                fb = st.text_area('Отзыв', pub.get('feedback', ''), key=f'pubf_{wid}', height=80)
+                b1_, b2_, b3_ = st.columns([1.3, 1.3, 1.6])
+                if b1_.button('Сохранить', key=f'pubsave{wid}'):
+                    core.save_public(work, meta, ed, fb)
+                    st.rerun()
+                if b2_.button('Переформулировать', key=f'pubre{wid}', help='ИИ заново, без условия и формул'):
+                    with st.spinner('Переформулирую…'):
+                        core.public_view(work, meta, grade_model, force=True)
+                    for k in range(1, len(pub['items']) + 1):
+                        st.session_state.pop(f'pubn_{wid}_{k}', None); st.session_state.pop(f'pubc_{wid}_{k}', None)
+                    st.session_state.pop(f'pubf_{wid}', None)
+                    st.rerun()
+                if pub.get('leaks'):
+                    st.warning('; '.join(pub['leaks'][:4]))
+                else:
+                    import datetime as _dt3
+                    items_now = [{**it, 'points': s_['points'], 'max': s_['max']} for it, s_ in zip(pub['items'], d['scores'])]
+                    b3_.download_button('Лист проверки (PDF)', export.check_sheets_pdf(
+                        [(d, {**pub, 'items': items_now})], meta['name'], _dt3.date.today().strftime('%d.%m.%Y')),
+                        f"Лист проверки — {d.get('student') or d['name']}.pdf", 'application/pdf', key=f'pubpdf{wid}')
+        with st.expander('Эталон и внутренние критерии — только для преподавателя'):
+            ref_panel()
+            for s_ in d['scores']:
+                st.markdown(f"- {s_['criterion']}: {fmt(s_['points'])} / {fmt(s_['max'])} — {s_.get('comment', '')}")
+        for a_ in reversed(d.get('appeals') or []):
+            ch = '; '.join(f"п.{c['n']} {fmt(c['from'])} → {fmt(c['to'])}: {c['reason']}" for c in a_['changes']) or 'без изменений'
+            st.markdown(f'<div class="muted">Апелляция {a_["date"].replace("T", " ")}: оценка {a_["result"]} '
+                        f'({fmt(a_["before"])} → {fmt(a_["after"])}). {escape(ch)}'
+                        + (f' {escape(a_["note"])}' if a_.get('note') else '') + '</div>', unsafe_allow_html=True)
+
+
 # ---------- сайдбар ----------
 with st.sidebar:
     st.markdown('<div class="brand">Проверка работ</div>', unsafe_allow_html=True)
@@ -875,7 +980,7 @@ elif section == 'Проверка':
 
     pages = work.pages
     m1, m2, m3, m4 = st.columns([2.4, 1.3, 1.2, 1], vertical_alignment='center')
-    mode = m1.segmented_control('Режим', ['Сверка', 'Оценка', 'Ассистент'], default='Сверка',
+    mode = m1.segmented_control('Режим', ['Сверка', 'Оценка', 'Ассистент', 'Апелляция'], default='Сверка',
                                 key=f'mode{wid}', label_visibility='collapsed') or 'Сверка'
     view = m2.segmented_control('Фото', ['Чернила', 'Оригинал'], default='Чернила',
                                 key=f'view{wid}', label_visibility='collapsed') or 'Чернила'
@@ -900,7 +1005,9 @@ elif section == 'Проверка':
             st.markdown(variant['reference'].replace('\n', '  \n'))
             st.markdown('**Критерии:** ' + '; '.join(f"{c['name']} — {fmt(c['max'])}" for c in core.criteria_for(variant, meta)))
 
-    if mode == 'Сверка':
+    if mode == 'Апелляция':
+        appeal_view(work, d, img, wid, ref_panel)
+    elif mode == 'Сверка':
         page_blocks = (d.get('page_blocks') or [])
         blocks = page_blocks[page_no - 1] if page_no - 1 < len(page_blocks) else []
         texts = d.get('page_transcripts') or [d['transcript']]
@@ -1120,3 +1227,44 @@ else:
     if st.session_state.get('pdf_all'):
         st.download_button('Скачать PDF', st.session_state.pdf_all, f"{meta['name']} — работы.pdf",
                            'application/pdf', type='primary')
+
+    # ---------- листы проверки для студентов и апелляции ----------
+    st.write('')
+    st.markdown('#### Листы проверки для студентов')
+    st.markdown('<div class="muted">По листу нельзя восстановить задание: пункты и комментарии переформулированы без условия, '
+                'формул и чисел, фото и расшифровки нет. Перед выдачей каждый лист проверяется на утечку.</div>',
+                unsafe_allow_html=True)
+    scored_w = [w for w in works_all if w.load().get('scores')]
+    with st.container(horizontal=True, gap='small', key='sheets_bar'):
+        if st.button(f'Подготовить листы ({len(scored_w)})', type='primary', disabled=not scored_w, width='content',
+                     help='ИИ переформулирует пункты для студента; уже готовые и не изменившиеся не пересчитываются'):
+            bar = st.progress(0.0, 'Готовлю листы…')
+            from concurrent.futures import ThreadPoolExecutor as _TP
+            with _TP(4) as ex:
+                for i, _ in enumerate(ex.map(lambda w_: core.public_view(w_, meta, grade_model), scored_w), 1):
+                    bar.progress(i / len(scored_w), f'Готово {i} из {len(scored_w)}')
+            st.rerun()
+        appeals_n = sum(len(w.load().get('appeals') or []) for w in works_all)
+        st.download_button(f'Протокол апелляций ({appeals_n})', export.appeals_excel([w.load() for w in works_all], meta['name']),
+                           f"{meta['name']} — апелляции.xlsx", width='content', disabled=not appeals_n,
+                           mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    ready_pub, leaky, missing = [], [], []
+    for w in scored_w:
+        d_ = w.load()
+        pub = d_.get('public') or {}
+        if len(pub.get('items') or []) != len(d_['scores']):
+            missing.append(d_)
+            continue
+        items = [{**it, 'points': s_['points'], 'max': s_['max']} for it, s_ in zip(pub['items'], d_['scores'])]
+        (leaky if pub.get('leaks') else ready_pub).append((d_, {**pub, 'items': items}))
+    if scored_w:
+        st.markdown(f'<div class="muted">Готово к выдаче: {len(ready_pub)} · с подозрением на утечку: {len(leaky)} · '
+                    f'не подготовлено: {len(missing)}</div>', unsafe_allow_html=True)
+    for d_, pub in leaky:
+        st.warning(f"{who(d_)}: " + '; '.join(pub['leaks'][:3]) + ' — поправьте во вкладке «Апелляция» работы или подготовьте заново.')
+    if ready_pub:
+        import datetime as _dt2
+        st.download_button(f'Скачать листы проверки ({len(ready_pub)}, PDF)',
+                           export.check_sheets_pdf(sorted(ready_pub, key=lambda x: (x[0].get('group') or '', who(x[0]))),
+                                                   meta['name'], _dt2.date.today().strftime('%d.%m.%Y')),
+                           f"{meta['name']} — листы проверки.pdf", 'application/pdf')
