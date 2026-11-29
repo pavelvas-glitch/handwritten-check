@@ -316,31 +316,16 @@ def chat_ui(history: list, save, works: list[dict], key: str, height: int,
 
 
 def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
-    """Экран для очной апелляции: работа студента, баллы по пунктам в формулировках для студента,
-    изменение балла с обязательной причиной, история. Без эталона, расшифровки и ассистента."""
-    st.markdown('<div class="muted" style="margin:-.2rem 0 .6rem">Режим показа студенту: эталон, расшифровка и '
-                'ассистент скрыты. Пункты — в формулировках для студента, без условия и формул.</div>',
-                unsafe_allow_html=True)
+    """Экран для очной апелляции: работа студента, все критерии с баллами и комментариями проверки,
+    изменение балла с обязательной причиной, история. Показ идёт очно, под контролем преподавателя."""
+    st.markdown('<div class="muted" style="margin:-.2rem 0 .6rem">Очный показ работы: критерии и комментарии '
+                'проверки как есть. Изменённый балл фиксируется с причиной.</div>', unsafe_allow_html=True)
     if not d['scores']:
         st.info('У работы пока нет оценки.')
         return
     pub = d.get('public') or {}
-    if len(pub.get('items') or []) != len(d['scores']):
-        if st.button('Подготовить вид для студента', type='primary', key=f'pubgen{wid}',
-                     help='ИИ переформулирует пункты и комментарии без условия, формул и чисел'):
-            with st.spinner('Готовлю формулировки для студента…'):
-                try:
-                    core.public_view(work, meta, grade_model)
-                    st.rerun()
-                except Exception as exc:  # noqa: BLE001
-                    st.error(f'Не удалось подготовить формулировки: {exc}')
-        st.caption('Пока показаны только внутренние названия пунктов, комментарии скрыты: в них могут быть формулы из задания.')
-        items = [{'name': s_['criterion'], 'comment': '', 'points': s_['points'], 'max': s_['max']}
-                 for s_ in d['scores']]
-    else:
-        items = pub['items']
-        if pub.get('leaks'):
-            st.warning('Возможна утечка задания в формулировках: ' + '; '.join(pub['leaks'][:3]))
+    items = [{'name': s_['criterion'], 'comment': s_.get('comment', ''), 'points': s_['points'], 'max': s_['max']}
+             for s_ in d['scores']]
     left, right = st.columns([1.1, 1], gap='large')
     with left:
         with st.container(height=760, border=True, key='photo'):
@@ -381,8 +366,18 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
                 st.session_state.pop(f'apnote{wid}', None)
                 st.toast('Апелляция зафиксирована')
                 st.rerun()
-        if pub.get('items') and len(pub['items']) == len(d['scores']):
-            with st.expander('Лист проверки для студента: формулировки' + (' · есть подозрение на утечку' if pub.get('leaks') else '')):
+        ready = bool(pub.get('items')) and len(pub['items']) == len(d['scores'])
+        with st.expander('Лист проверки на руки (без задания)' + (' · есть подозрение на утечку' if pub.get('leaks') else '')):
+            if not ready:
+                st.caption('Лист для студента: пункты и комментарии без условия, формул и чисел из задания.')
+                if st.button('Подготовить лист', key=f'pubgen{wid}'):
+                    with st.spinner('Готовлю формулировки для студента…'):
+                        try:
+                            core.public_view(work, meta, grade_model)
+                            st.rerun()
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f'Не удалось подготовить формулировки: {exc}')
+            else:
                 ed = []
                 for k, it in enumerate(pub['items'], 1):
                     n_ = st.text_input(f'Пункт {k}', it['name'], key=f'pubn_{wid}_{k}')
@@ -409,10 +404,8 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
                     b3_.download_button('Лист проверки (PDF)', export.check_sheets_pdf(
                         [(d, {**pub, 'items': items_now})], meta['name'], _dt3.date.today().strftime('%d.%m.%Y')),
                         f"Лист проверки — {d.get('student') or d['name']}.pdf", 'application/pdf', key=f'pubpdf{wid}')
-        with st.expander('Эталон и внутренние критерии — только для преподавателя'):
+        with st.expander('Эталон'):
             ref_panel()
-            for s_ in d['scores']:
-                st.markdown(f"- {s_['criterion']}: {fmt(s_['points'])} / {fmt(s_['max'])} — {s_.get('comment', '')}")
         for a_ in reversed(d.get('appeals') or []):
             ch = '; '.join(f"п.{c['n']} {fmt(c['from'])} → {fmt(c['to'])}: {c['reason']}" for c in a_['changes']) or 'без изменений'
             st.markdown(f'<div class="muted">Апелляция {a_["date"].replace("T", " ")}: оценка {a_["result"]} '
