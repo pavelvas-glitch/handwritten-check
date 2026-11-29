@@ -326,6 +326,19 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
     pub = d.get('public') or {}
     items = [{'name': s_['criterion'], 'comment': s_.get('comment', ''), 'points': s_['points'], 'max': s_['max']}
              for s_ in d['scores']]
+    ex = d.get('explain') or {}
+    ex_items = ex.get('items') if len(ex.get('items') or []) == len(d['scores']) else None
+    if not ex_items:
+        c1_, c2_ = st.columns([1.4, 3], vertical_alignment='center')
+        if c1_.button('Расписать критерии', type='primary', key=f'exgen{wid}'):
+            with st.spinner('Расписываю, что требовалось по каждому пункту…'):
+                try:
+                    core.explain_criteria(work, meta, grade_model)
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f'Не удалось расписать критерии: {exc}')
+        c2_.caption('ИИ распишет по эталону и правилам, что должно быть в работе для полного балла '
+                    'и за что даётся часть. Для работ с теми же пунктами описание берётся готовым.')
     left, right = st.columns([1.1, 1], gap='large')
     with left:
         with st.container(height=760, border=True, key='photo'):
@@ -336,12 +349,17 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
         for k, (s_, it) in enumerate(zip(d['scores'], items), 1):
             with st.container(key=f'crit_ap_{wid}_{k}'):
                 a, b = st.columns([4, 1.3], vertical_alignment='center')
-                a.markdown(f"**{k}. {escape(it['name'])}**")
-                if it.get('comment') and s_['points'] < s_['max']:
-                    a.markdown(f'<div class="crit-comment">{escape(it["comment"])}</div>', unsafe_allow_html=True)
+                a.markdown(f"**{k}. {escape(it['name'])}** · {fmt(s_['points'])} из {fmt(s_['max'])}")
                 v = b.number_input(f'из {fmt(s_["max"])}', 0.0, float(s_['max']), float(s_['points']), .5,
                                    format='%g', key=f'ap_{wid}_{k}')
                 new_vals.append(v)
+                if ex_items and ex_items[k - 1].get('full'):
+                    st.markdown('**Для полного балла:** ' + ex_items[k - 1]['full'])
+                    if ex_items[k - 1].get('partial'):
+                        st.markdown('<span class="muted">Частично:</span> ' + ex_items[k - 1]['partial'],
+                                    unsafe_allow_html=True)
+                if it.get('comment') and s_['points'] < s_['max']:
+                    st.markdown('**Почему снято:** ' + it['comment'])
                 r = ''
                 if abs(v - s_['points']) > 1e-9:
                     r = st.text_input('Причина изменения', key=f'apr_{wid}_{k}',
@@ -406,6 +424,10 @@ def appeal_view(work, d: dict, img, wid: str, ref_panel) -> None:
                         f"Лист проверки — {d.get('student') or d['name']}.pdf", 'application/pdf', key=f'pubpdf{wid}')
         with st.expander('Эталон'):
             ref_panel()
+            if ex_items and st.button('Расписать критерии заново', key=f'exre{wid}'):
+                with st.spinner('Расписываю заново…'):
+                    core.explain_criteria(work, meta, grade_model, force=True)
+                st.rerun()
         for a_ in reversed(d.get('appeals') or []):
             ch = '; '.join(f"п.{c['n']} {fmt(c['from'])} → {fmt(c['to'])}: {c['reason']}" for c in a_['changes']) or 'без изменений'
             st.markdown(f'<div class="muted">Апелляция {a_["date"].replace("T", " ")}: оценка {a_["result"]} '

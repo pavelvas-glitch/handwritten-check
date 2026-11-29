@@ -1338,3 +1338,52 @@ def record_appeal(work: Work, changes: list[dict], note: str = '') -> dict:
              'changes': [{**ch, 'criterion': d['scores'][ch['n'] - 1]['criterion']} for ch in changes], 'note': note,
              'result': 'изменена' if changes else 'сохранена'}
     return work.update(scores=scores, appeals=(d.get('appeals') or []) + [entry])
+
+
+EXPLAIN_PROMPT = """Ты помогаешь преподавателю на очной апелляции объяснить студенту критерии оценки контрольной.
+Студент сидит рядом и видит свою работу. Для каждого пункта оценки распиши подробно и конкретно по этой задаче:
+• full — что именно должно было быть в работе, чтобы получить полный балл по пункту: какие шаги, формулы, обоснования, условия теорем, итоговая запись. 2–4 предложения, по эталону и указаниям преподавателя. Формулы в $…$.
+• partial — за что по этому пункту даётся часть баллов и за что баллы снимаются. 1–2 предложения. Если пункт неделимый — пустая строка.
+Пиши для студента, на «вы» не нужно — безлично («нужно записать…», «требуется проверить…»). Не оценивай работу студента, только критерий.
+
+{rules}## Условие задачи
+{condition}
+
+## Эталон
+{reference}
+
+## Пункты оценки (n — номер)
+{items}
+
+Верни только JSON: {{"items": [{{"n": 1, "full": "...", "partial": "..."}}]}}"""
+
+
+def explain_criteria(work: Work, meta: dict, model: str = GRADE_MODEL, force: bool = False) -> dict:
+    """Подробное описание каждого критерия: что нужно для полного балла и за что даётся часть.
+    Кэшируется в работе; пересчитывается, если поменялись пункты, максимумы или условие."""
+    from schemas import CriteriaExplain
+    d = work.load()
+    cond, ref = _forbidden(d, meta)
+    key = json.dumps([[s['criterion'], s['max']] for s in d['scores']] + [cond], ensure_ascii=False)
+    cached = d.get('explain') or {}
+    if not force and cached.get('key') == key:
+        return cached
+    if not force:  # у соседних работ с теми же пунктами и условием описание уже могло быть составлено
+        for other in work.path.parent.iterdir():
+            try:
+                od = json.loads((other / 'work.json').read_text())
+            except (OSError, ValueError):
+                continue
+            if other != work.path and (od.get('explain') or {}).get('key') == key:
+                work.update(explain=od['explain'])
+                return od['explain']
+    items = '\n'.join(f"{k}. {s['criterion']} — максимум {fmt_pts(s['max'])}" for k, s in enumerate(d['scores'], 1))
+    res = chat_json(model, [{'type': 'text', 'text': EXPLAIN_PROMPT.format(
+        rules=rules_text(meta), condition=cond or '—', reference=ref or '—', items=items)}],
+        CriteriaExplain, max_tokens=4000, reasoning='low')
+    by_n = {it.n: it for it in res.items}
+    out = {'key': key, 'items': [{'full': (by_n[k].full if k in by_n else '').strip(),
+                                  'partial': (by_n[k].partial if k in by_n else '').strip()}
+                                 for k in range(1, len(d['scores']) + 1)]}
+    work.update(explain=out)
+    return out

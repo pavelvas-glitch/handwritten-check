@@ -89,3 +89,15 @@ class PublicView(_Strict):
     """Обезличенный вид проверки: без условия, формул и выкладок."""
     items: list[PublicItem]
     feedback: str
+
+
+# ---------- разбор критериев для апелляции ----------
+
+class CriterionExplain(_Strict):
+    n: int
+    full: str      # что должно быть в работе для полного балла
+    partial: str   # за что даётся часть баллов
+
+
+class CriteriaExplain(_Strict):
+    items: list[CriterionExplain]
