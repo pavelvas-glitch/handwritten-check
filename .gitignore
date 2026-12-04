@@ -32,3 +32,6 @@ samples/**/*.jpg
 samples/**/*.jpeg
 samples/**/*.JPG
 samples/**/*.heic
+
+# проверки целиком (ФИО, расшифровки, оценки, списки групп) остаются локально
+app/projects/
