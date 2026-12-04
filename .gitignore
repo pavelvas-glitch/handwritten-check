@@ -21,3 +21,14 @@ ocr/**
 !ocr/**/*.py
 !ocr/status.md
 app/.model-history.json
+
+# фото работ студентов в репозиторий не попадают (остаются локально)
+app/projects/**/*.jpg
+app/projects/**/*.jpeg
+app/projects/**/*.png
+app/projects/**/*.heic
+app/projects/**/*.webp
+samples/**/*.jpg
+samples/**/*.jpeg
+samples/**/*.JPG
+samples/**/*.heic
